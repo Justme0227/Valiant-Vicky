@@ -39,7 +39,6 @@ import {
     buildWelcomePayload,
     deleteBannerImage,
     loadBannerForConfig,
-    parseAccentColor,
     resolveLayout,
     saveBannerImage,
 } from './welcomeLayout.js';
@@ -115,7 +114,7 @@ function imageSummary(draft) {
 
 function renderEditor(session, { final = null } = {}) {
     const { draft } = session;
-    const container = new ContainerBuilder().setAccentColor(0xffffff);
+    const container = new ContainerBuilder();
     const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 
     container.addTextDisplayComponents(
@@ -213,10 +212,6 @@ const MODALS = {
             textField('userInfo', 'User information', {
                 value: s.draft.layout.userInfo, max: LIMITS.userInfo, style: TextInputStyle.Paragraph,
                 description: `Placeholders: ${PLACEHOLDER_HELP}`,
-            }),
-            textField('accentColor', 'Accent color (hex)', {
-                value: s.draft.layout.accentColor, max: LIMITS.accentColor,
-                description: 'The bar on the left of the container, e.g. #FFFFFF. Empty = none.',
             }),
         ),
     text: (s) =>
@@ -446,12 +441,6 @@ function applyModal(session, kind, submitted) {
     if (kind === 'title') {
         L.title = readText(submitted, 'title');
         L.userInfo = readText(submitted, 'userInfo');
-        const color = readText(submitted, 'accentColor');
-        if (color && parseAccentColor(color) === null) {
-            markChanged(session, `⚠️ "${color.slice(0, 10)}" is not a hex color (use e.g. #FFFFFF) — title saved, color kept`);
-            return;
-        }
-        L.accentColor = color ? `#${color.replace(/^#/, '').toUpperCase()}` : '';
         markChanged(session, '✅ Title updated');
     } else if (kind === 'text') {
         draft.message = readText(submitted, 'message');
