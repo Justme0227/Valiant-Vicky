@@ -16,6 +16,10 @@
     "backup:drill": "node scripts/restore-drill.js"
   },
   "dependencies": {
+        "@napi-rs/canvas": "^0.1.100",
+    "discord.js": "^14.24.0",
+    ...
+}
     "@discordjs/rest": "^2.6.1",
     "axios": "^1.15.2",
     "discord.js": "^14.26.4",
