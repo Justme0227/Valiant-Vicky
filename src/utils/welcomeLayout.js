@@ -47,7 +47,6 @@ export const DEFAULT_LAYOUT = Object.freeze({
     cardTitle: '{displayName}',
     cardSubtitle: '@{username}',
     cardButton: 'WELCOME',
-    accentColor: '#FFFFFF',
 });
 
 export const DEFAULT_MESSAGE = '';
@@ -62,7 +61,6 @@ export const LIMITS = Object.freeze({
     cardTitle: 64,
     cardSubtitle: 64,
     cardButton: 20,
-    accentColor: 7,
 });
 
 export const PLACEHOLDER_HELP = '{user} {username} {displayName} {userId} {server} {memberCount}';
@@ -76,13 +74,6 @@ export function resolveLayout(stored) {
         }
     }
     return layout;
-}
-
-export function parseAccentColor(value) {
-    if (!value) return null;
-    const hex = String(value).trim().replace(/^#/, '');
-    if (!/^[0-9a-f]{6}$/i.test(hex)) return null;
-    return parseInt(hex, 16);
 }
 
 // ---------------------------------------------------------------------------
@@ -201,8 +192,6 @@ function getRenderer() {
 export async function buildWelcomePayload({ member, layout, message = '', banner = null, ping = false }) {
     const fmt = (t) => applyPlaceholders(t, member).trim();
     const container = new ContainerBuilder();
-    const accent = parseAccentColor(layout.accentColor);
-    if (accent !== null) container.setAccentColor(accent);
 
     const separator = () =>
         new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
