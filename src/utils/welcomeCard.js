@@ -39,7 +39,7 @@ function ensureFonts() {
     }
 }
 
-const FONT_STACK = '"WelcomeCard", "Poppins", "Inter", "Montserrat", "Segoe UI", "Arial", "DejaVu Sans", sans-serif';
+const FONT_STACK = '"WelcomeCard", "Poppins", "Inter", "Montserrat", "Noto Sans", "Segoe UI", "Arial", "DejaVu Sans", sans-serif';
 const font = (weight, size) => `${weight} ${size}px ${FONT_STACK}`;
 
 function roundedRect(ctx, x, y, w, h, r) {
