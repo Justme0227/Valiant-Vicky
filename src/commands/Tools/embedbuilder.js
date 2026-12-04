@@ -31,27 +31,31 @@ import { getColor } from '../../config/bot.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from '../../utils/emojiResolver.js';
 
 /*
- * /embedbuilder — build and post a classic embed OR a Components V2 container.
+ * /embedbuilder — build and post classic embeds OR Components V2 containers.
  *
- * Interaction design (also the fix for "error shown although it worked"):
- *  - Every custom ID carries a per-session id, and the collector listens on the dashboard
- *    MESSAGE (not the whole channel). Old/duplicate sessions can no longer grab the same click
- *    and fail with "interaction already acknowledged".
- *  - Every modal gets a unique ID per opening, so a dismissed modal can't make a later submit
- *    be handled twice.
- *  - The dashboard is always edited through the interaction that triggered the change
- *    (update / editReply), never through the original command token, which expires after 15 min.
- *  - Validation problems are shown in the dashboard's status line instead of extra error replies.
- *  - Errors that only mean "Discord already got a response" (10062 / 40060) are logged, not shown.
+ * One message can hold several "blocks": each block becomes its own embed (classic, up to 10)
+ * or its own container (Components V2). Every block has its own author, title, description,
+ * thumbnail, large image(s), fields, footer, color and timestamp.
+ *
+ * Interaction safety:
+ *  - Custom IDs carry a per-session id; the collector listens on the dashboard message only.
+ *  - Every modal opening gets a unique ID, so a dismissed modal can't double-handle a submit.
+ *  - The dashboard is always edited through the interaction that triggered the change.
+ *  - "Already acknowledged" / "Unknown interaction" errors (10040/10062/40060) are logged only.
+ *    If they happen a lot, another handler (your global interactionCreate router) is answering
+ *    these buttons first — it must ignore custom IDs that start with "eb_main:".
  */
 
 const PREFIX = 'eb_main';
 const MAX_FIELDS = 25;
+const MAX_BLOCKS = 10;
+const MAX_GALLERY = 10;
 const IDLE_MS = 14 * 60_000;
 const MODAL_MS = 10 * 60_000;
 const EMBED_LIMIT = 6000;
 const V2_TEXT_LIMIT = 4000;
-const IGNORABLE_CODES = new Set([10062, 40060]); // Unknown interaction, already acknowledged
+const V2_COMPONENT_LIMIT = 40;
+const IGNORABLE_CODES = new Set([10062, 40060]);
 
 const COLOR_PRESETS = [
     { label: 'Default (bot color)', value: 'default' },
@@ -84,116 +88,98 @@ const isValidUrl = (str) => {
 };
 const isValidHex = (str) => /^#?[0-9A-Fa-f]{6}$/.test(str);
 const normHex = (str) => `#${str.replace(/^#/, '').toUpperCase()}`;
-const trunc = (str, n) => (str.length > n ? `${str.slice(0, n - 1)}…` : str);
+const trunc = (str, n) => (str.length > n ? `${str.slice(0, Math.max(0, n - 1))}…` : str);
+const safeCode = (str, n) => `\`${trunc(String(str).replace(/`/g, 'ˋ').replace(/\n/g, ' '), n)}\``;
 
-function defaultColor() {
+function botColor(name, fallback) {
     try {
-        const c = getColor('primary');
+        const c = getColor(name);
         if (typeof c === 'number' && Number.isFinite(c)) return c;
     } catch { /* fall through */ }
-    return 0x336699;
+    return fallback;
 }
-function colorInt(state) {
-    if (state.color === 'none') return null;
-    if (state.color && isValidHex(state.color)) return parseInt(state.color.replace('#', ''), 16);
+const defaultColor = () => botColor('primary', 0x336699);
+const infoColor = () => botColor('info', 0x3498db);
+
+function colorInt(block) {
+    if (block.color === 'none') return null;
+    if (block.color && isValidHex(block.color)) return parseInt(block.color.replace('#', ''), 16);
     return defaultColor();
 }
-function infoColor() {
-    try {
-        const c = getColor('info');
-        if (typeof c === 'number') return c;
-    } catch { /* ignore */ }
-    return 0x3498db;
-}
 
-const isEmpty = (s) => !s.title && !s.description && s.fields.length === 0 && !s.author?.name && !s.image && !s.thumbnail;
-
-function freshState(format) {
+function freshBlock() {
     return {
-        format, // 'embed' | 'container'
         title: null,
         description: null,
         color: null, // null = default, '#RRGGBB', or 'none'
         author: null, // { name, iconUrl, url }
         footer: null, // { text, iconUrl }
         thumbnail: null,
-        image: null,
+        images: [], // large image URLs (embeds use the first one)
         timestamp: false,
         fields: [],
-        channelId: null,
     };
 }
+const freshState = (format) => ({ format, channelId: null, blocks: [freshBlock()], active: 0 });
+
+const blockEmpty = (b) => !b.title && !b.description && !b.fields.length && !b.author?.name && !b.footer?.text && !b.images.length && !b.thumbnail;
+const blockName = (b, i) => `${i + 1}. ${b.title ? trunc(b.title.replace(/\n/g, ' '), 60) : b.description ? trunc(b.description.replace(/\n/g, ' '), 60) : '(empty)'}`;
+const activeBlock = (s) => s.blocks[s.active] ?? s.blocks[0];
+const unit = (s) => (s.format === 'embed' ? 'embed' : 'container');
 
 // ---------------------------------------------------------------------------
-// rendering: shared resolved content
+// emoji resolution
 // ---------------------------------------------------------------------------
 
-/** Resolves emojis in all text, collecting warnings. */
-function resolveState(state, ctx) {
-    const warnings = new Set();
+/** Resolves emojis in one block. Returns display-ready text plus warnings. */
+function resolveBlock(block, ctx, format, label) {
+    const warnings = [];
     let external = false;
-    const embed = state.format === 'embed';
+    const embed = format === 'embed';
     const r = (text, where, customAllowed = true) => {
         if (!text) return text;
-        const out = resolveEmojis(text, ctx, { customAllowed, where });
-        out.warnings.forEach((w) => warnings.add(w));
+        const out = resolveEmojis(text, ctx, { customAllowed, where: `${label}${where}` });
+        warnings.push(...out.warnings);
         if (out.external) external = true;
         return out.text;
     };
     return {
-        title: r(state.title, 'title'),
-        description: r(state.description, 'description'),
-        author: state.author?.name ? { ...state.author, name: r(state.author.name, 'author', !embed) } : null,
-        footer: state.footer?.text ? { ...state.footer, text: r(state.footer.text, 'footer', !embed) } : null,
-        fields: state.fields.map((f, i) => ({ ...f, name: r(f.name, `field ${i + 1}`), value: r(f.value, `field ${i + 1}`) })),
-        warnings: [...warnings],
+        title: r(block.title, 'title'),
+        description: r(block.description, 'description'),
+        author: block.author?.name ? { ...block.author, name: r(block.author.name, 'author', !embed) } : null,
+        footer: block.footer?.text ? { ...block.footer, text: r(block.footer.text, 'footer', !embed) } : null,
+        fields: block.fields.map((f, i) => ({ ...f, name: r(f.name, `field ${i + 1}`), value: r(f.value, `field ${i + 1}`) })),
+        warnings,
         external,
     };
 }
 
+function resolveAll(state, ctx) {
+    const multi = state.blocks.length > 1;
+    return state.blocks.map((b, i) => resolveBlock(b, ctx, state.format, multi ? `${unit(state)} ${i + 1} ` : ''));
+}
+
+// ---------------------------------------------------------------------------
+// classic embed
+// ---------------------------------------------------------------------------
+
 function embedSize(c) {
     return (c.title?.length ?? 0) + (c.description?.length ?? 0) + (c.author?.name?.length ?? 0)
-        + (c.footer?.text?.length ?? 0) + c.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+        + (c.footer?.text?.length ?? 0) + c.fields.reduce((n, f) => n + (f.name?.length ?? 0) + (f.value?.length ?? 0), 0);
 }
 
-function limitProblems(state, c) {
-    const p = [];
-    if (state.format === 'embed') {
-        if ((c.title?.length ?? 0) > 256) p.push('Title is over 256 characters');
-        if ((c.description?.length ?? 0) > 4096) p.push('Description is over 4096 characters');
-        if ((c.author?.name?.length ?? 0) > 256) p.push('Author is over 256 characters');
-        if ((c.footer?.text?.length ?? 0) > 2048) p.push('Footer is over 2048 characters');
-        c.fields.forEach((f, i) => {
-            if (f.name.length > 256) p.push(`Field ${i + 1} name is over 256 characters`);
-            if (f.value.length > 1024) p.push(`Field ${i + 1} value is over 1024 characters`);
-        });
-        const size = embedSize(c);
-        if (size > EMBED_LIMIT) p.push(`Embed is ${size}/${EMBED_LIMIT} characters`);
-    } else {
-        const size = containerTextBlocks(state, c).reduce((n, b) => n + b.length, 0);
-        if (size > V2_TEXT_LIMIT) p.push(`Container text is ${size}/${V2_TEXT_LIMIT} characters`);
-    }
-    return p;
-}
-
-// ---------------------------------------------------------------------------
-// rendering: classic embed
-// ---------------------------------------------------------------------------
-
-/** @param {number} budget max total characters (dashboard shares the 6000 limit with the panel) */
-function buildEmbed(state, c, { budget = EMBED_LIMIT, preview = false } = {}) {
-    const e = new EmbedBuilder().setColor(colorInt(state) ?? defaultColor());
+function buildEmbed(block, c, { budget = EMBED_LIMIT, preview = false } = {}) {
+    const e = new EmbedBuilder().setColor(colorInt(block) ?? defaultColor());
     const fields = c.fields.slice(0, MAX_FIELDS).map((f) => ({
         name: trunc(f.name || '​', 256),
         value: trunc(f.value || '​', 1024),
         inline: Boolean(f.inline),
     }));
-    let title = c.title ? trunc(c.title, 256) : null;
+    const title = c.title ? trunc(c.title, 256) : null;
     let description = c.description ? trunc(c.description, 4096) : null;
     const author = c.author?.name ? trunc(c.author.name, 256) : null;
     const footer = c.footer?.text ? trunc(c.footer.text, 2048) : null;
 
-    // keep the preview inside the budget so the dashboard update never fails
     const size = () => (title?.length ?? 0) + (description?.length ?? 0) + (author?.length ?? 0) + (footer?.length ?? 0)
         + fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
     while (size() > budget && fields.length) fields.pop();
@@ -203,68 +189,55 @@ function buildEmbed(state, c, { budget = EMBED_LIMIT, preview = false } = {}) {
     if (description) e.setDescription(description);
     if (author) {
         const a = { name: author };
-        if (state.author.iconUrl && isValidUrl(state.author.iconUrl)) a.iconURL = state.author.iconUrl;
-        if (state.author.url && isValidUrl(state.author.url)) a.url = state.author.url;
+        if (block.author.iconUrl && isValidUrl(block.author.iconUrl)) a.iconURL = block.author.iconUrl;
+        if (block.author.url && isValidUrl(block.author.url)) a.url = block.author.url;
         e.setAuthor(a);
     }
     if (footer) {
         const f = { text: footer };
-        if (state.footer.iconUrl && isValidUrl(state.footer.iconUrl)) f.iconURL = state.footer.iconUrl;
+        if (block.footer.iconUrl && isValidUrl(block.footer.iconUrl)) f.iconURL = block.footer.iconUrl;
         e.setFooter(f);
     }
-    if (state.thumbnail && isValidUrl(state.thumbnail)) e.setThumbnail(state.thumbnail);
-    if (state.image && isValidUrl(state.image)) e.setImage(state.image);
-    if (state.timestamp) e.setTimestamp();
+    if (block.thumbnail && isValidUrl(block.thumbnail)) e.setThumbnail(block.thumbnail);
+    if (block.images[0] && isValidUrl(block.images[0])) e.setImage(block.images[0]);
+    if (block.timestamp) e.setTimestamp();
     if (fields.length) e.addFields(fields);
-    if (preview && isEmpty(state)) e.setDescription('*(Empty — use the buttons below to add content)*');
+    if (preview && blockEmpty(block)) e.setDescription('*(Empty — use the buttons below to add content)*');
     return e;
 }
 
 // ---------------------------------------------------------------------------
-// rendering: Components V2 container
+// Components V2 container
 // ---------------------------------------------------------------------------
 
-function containerTextBlocks(state, c) {
-    const blocks = [];
-    if (c.author?.name) {
-        const name = c.author.url && isValidUrl(c.author.url) ? `[${c.author.name}](${c.author.url})` : c.author.name;
-        blocks.push(`-# ${name}`);
-    }
-    const header = [c.title ? `## ${c.title}` : '', c.description ?? ''].filter(Boolean).join('\n');
-    if (header) blocks.push(header);
-    if (c.fields.length) blocks.push(c.fields.map((f) => `**${f.name}**\n${f.value}`).join('\n\n'));
-    const footerParts = [c.footer?.text, state.timestamp ? `<t:${Math.floor(Date.now() / 1000)}:f>` : null].filter(Boolean);
-    if (footerParts.length) blocks.push(`-# ${footerParts.join(' · ')}`);
-    return blocks;
+function containerParts(block, c) {
+    const footerParts = [c.footer?.text, block.timestamp ? `<t:${Math.floor(Date.now() / 1000)}:f>` : null].filter(Boolean);
+    return {
+        author: c.author?.name ? (c.author.url && isValidUrl(c.author.url) ? `-# [${c.author.name}](${c.author.url})` : `-# ${c.author.name}`) : '',
+        header: [c.title ? `## ${c.title}` : '', c.description ?? ''].filter(Boolean).join('\n'),
+        fields: c.fields.map((f) => `**${f.name}**\n${f.value}`).join('\n\n'),
+        footer: footerParts.length ? `-# ${footerParts.join(' · ')}` : '',
+    };
 }
+const containerTextSize = (block, c) => Object.values(containerParts(block, c)).reduce((n, s) => n + s.length, 0);
 
-/** @param {number} budget max characters of text (dashboard shares the 4000 limit with the panel) */
-function buildContainer(state, c, { budget = V2_TEXT_LIMIT, preview = false } = {}) {
+function buildContainer(block, c, { budget = V2_TEXT_LIMIT, preview = false } = {}) {
     const container = new ContainerBuilder();
-    const accent = colorInt(state);
+    const accent = colorInt(block);
     if (accent !== null) container.setAccentColor(accent);
     const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
     const text = (s) => new TextDisplayBuilder().setContent(s);
 
-    // shrink the longest pieces until the text fits the budget
-    const parts = {
-        author: c.author?.name ? (c.author.url && isValidUrl(c.author.url) ? `-# [${c.author.name}](${c.author.url})` : `-# ${c.author.name}`) : '',
-        header: [c.title ? `## ${c.title}` : '', c.description ?? ''].filter(Boolean).join('\n'),
-        fields: c.fields.map((f) => `**${f.name}**\n${f.value}`).join('\n\n'),
-        footer: (() => {
-            const fp = [c.footer?.text, state.timestamp ? `<t:${Math.floor(Date.now() / 1000)}:f>` : null].filter(Boolean);
-            return fp.length ? `-# ${fp.join(' · ')}` : '';
-        })(),
-    };
+    const parts = containerParts(block, c);
     const total = () => Object.values(parts).reduce((n, s) => n + s.length, 0);
     while (total() > budget) {
         const key = Object.keys(parts).sort((a, b) => parts[b].length - parts[a].length)[0];
         const over = total() - budget;
-        parts[key] = parts[key].length - over - 1 > 0 ? trunc(parts[key], parts[key].length - over) : '';
+        parts[key] = parts[key].length - over > 1 ? trunc(parts[key], parts[key].length - over) : '';
     }
 
-    const thumb = state.thumbnail && isValidUrl(state.thumbnail) ? state.thumbnail : null;
-    const image = state.image && isValidUrl(state.image) ? state.image : null;
+    const thumb = block.thumbnail && isValidUrl(block.thumbnail) ? block.thumbnail : null;
+    const images = block.images.filter(isValidUrl).slice(0, MAX_GALLERY);
 
     if (parts.author) container.addTextDisplayComponents(text(parts.author));
     if (parts.header && thumb) {
@@ -278,9 +251,7 @@ function buildContainer(state, c, { budget = V2_TEXT_LIMIT, preview = false } = 
         if (parts.header || parts.author) container.addSeparatorComponents(sep());
         container.addTextDisplayComponents(text(parts.fields));
     }
-    const gallery = [];
-    if (thumb && !parts.header) gallery.push(thumb);
-    if (image) gallery.push(image);
+    const gallery = [...(thumb && !parts.header ? [thumb] : []), ...images].slice(0, MAX_GALLERY);
     if (gallery.length) {
         container.addMediaGalleryComponents(
             new MediaGalleryBuilder().addItems(...gallery.map((url) => new MediaGalleryItemBuilder().setURL(url))),
@@ -290,58 +261,117 @@ function buildContainer(state, c, { budget = V2_TEXT_LIMIT, preview = false } = 
         container.addSeparatorComponents(sep());
         container.addTextDisplayComponents(text(parts.footer));
     }
-    if (preview && isEmpty(state)) container.addTextDisplayComponents(text('*(Empty — use the buttons below to add content)*'));
+    if (preview && blockEmpty(block)) container.addTextDisplayComponents(text('*(Empty — use the buttons below to add content)*'));
     return container;
+}
+
+/** Counts components the way Discord does (nested ones included). */
+function countComponents(json) {
+    if (!json || typeof json !== 'object') return 0;
+    let n = typeof json.type === 'number' ? 1 : 0;
+    for (const child of json.components ?? []) n += countComponents(child);
+    if (json.accessory) n += countComponents(json.accessory);
+    return n;
+}
+
+// ---------------------------------------------------------------------------
+// whole message: limits, payloads
+// ---------------------------------------------------------------------------
+
+function limitProblems(state, resolved) {
+    const p = [];
+    if (state.format === 'embed') {
+        resolved.forEach((c, i) => {
+            const tag = state.blocks.length > 1 ? `Embed ${i + 1}: ` : '';
+            if ((c.title?.length ?? 0) > 256) p.push(`${tag}title is over 256 characters`);
+            if ((c.description?.length ?? 0) > 4096) p.push(`${tag}description is over 4096 characters`);
+            if ((c.author?.name?.length ?? 0) > 256) p.push(`${tag}author is over 256 characters`);
+            if ((c.footer?.text?.length ?? 0) > 2048) p.push(`${tag}footer is over 2048 characters`);
+            c.fields.forEach((f, j) => {
+                if (f.name.length > 256) p.push(`${tag}field ${j + 1} name is over 256 characters`);
+                if (f.value.length > 1024) p.push(`${tag}field ${j + 1} value is over 1024 characters`);
+            });
+        });
+        const size = resolved.reduce((n, c) => n + embedSize(c), 0);
+        if (size > EMBED_LIMIT) p.push(`All embeds together use ${size}/${EMBED_LIMIT} characters`);
+    } else {
+        const size = state.blocks.reduce((n, b, i) => n + containerTextSize(b, resolved[i]), 0);
+        if (size > V2_TEXT_LIMIT) p.push(`All containers together use ${size}/${V2_TEXT_LIMIT} characters`);
+        const count = state.blocks.reduce((n, b, i) => n + countComponents(buildContainer(b, resolved[i]).toJSON()), 0);
+        if (count > V2_COMPONENT_LIMIT) p.push(`Too many parts (${count}/${V2_COMPONENT_LIMIT}) — remove a container, image or field`);
+    }
+    return p;
+}
+
+/** Exactly what gets posted (also used by Preview All). */
+function messagePayload(state, resolved) {
+    const live = state.blocks.map((b, i) => [b, resolved[i]]).filter(([b]) => !blockEmpty(b));
+    if (state.format === 'embed') return { embeds: live.map(([b, c]) => buildEmbed(b, c)) };
+    return { components: live.map(([b, c]) => buildContainer(b, c)), flags: MessageFlags.IsComponentsV2 };
 }
 
 // ---------------------------------------------------------------------------
 // dashboard
 // ---------------------------------------------------------------------------
 
-function panelLines(session, c, problems) {
+function panelText(session, resolved, problems) {
     const s = session.state;
-    const size = s.format === 'embed'
-        ? `${embedSize(c)} / ${EMBED_LIMIT}`
-        : `${containerTextBlocks(s, c).reduce((n, b) => n + b.length, 0)} / ${V2_TEXT_LIMIT}`;
-    const colorLabel = s.color === 'none' ? '`None`' : s.color ? `\`${s.color}\`` : '`Default`';
+    const b = activeBlock(s);
+    const c = resolved[s.active];
+    const totalSize = s.format === 'embed'
+        ? `${resolved.reduce((n, r) => n + embedSize(r), 0)} / ${EMBED_LIMIT}`
+        : `${s.blocks.reduce((n, bl, i) => n + containerTextSize(bl, resolved[i]), 0)} / ${V2_TEXT_LIMIT}`;
+    const colorLabel = b.color === 'none' ? '`None`' : b.color ? `\`${b.color}\`` : '`Default`';
+    const u = unit(s);
     const lines = [
-        `**Format** › ${s.format === 'embed' ? 'Classic embed' : 'Components V2 container'}`,
-        `**Post to** › ${s.channelId ? `<#${s.channelId}>` : '`Pick a channel below`'}`,
-        `**Title** › ${s.title ? `\`${trunc(s.title.replace(/`/g, 'ˋ'), 40)}\`` : '`Not set`'}`,
-        `**Description** › ${s.description ? `${s.description.length} character(s)` : '`Not set`'}`,
-        `**Color** › ${colorLabel}`,
-        `**Author** › ${s.author?.name ? `\`${trunc(s.author.name.replace(/`/g, 'ˋ'), 30)}\`` : '`Not set`'}`,
-        `**Footer** › ${s.footer?.text ? `\`${trunc(s.footer.text.replace(/`/g, 'ˋ'), 30)}\`` : '`Not set`'}`,
-        `**Thumbnail** › ${s.thumbnail ? '✅ Set' : '`Not set`'} · **Image** › ${s.image ? '✅ Set' : '`Not set`'}`,
-        `**Timestamp** › ${s.timestamp ? '✅ On' : '`Off`'} · **Fields** › ${s.fields.length} / ${MAX_FIELDS}`,
-        `**Size** › ${size}`,
+        `**Format** › ${s.format === 'embed' ? 'Classic embed' : 'Components V2 container'} · **${u[0].toUpperCase()}${u.slice(1)}s** › ${s.blocks.length} / ${MAX_BLOCKS}`,
+        `**Editing** › ${u} ${s.active + 1}`,
+        `**Title** › ${b.title ? safeCode(b.title, 40) : '`Not set`'}`,
+        `**Description** › ${b.description ? `${b.description.length} character(s)` : '`Not set`'}`,
+        `**Color** › ${colorLabel} · **Timestamp** › ${b.timestamp ? '✅ On' : '`Off`'}`,
+        `**Author** › ${b.author?.name ? safeCode(b.author.name, 30) : '`Not set`'} · **Footer** › ${b.footer?.text ? safeCode(b.footer.text, 30) : '`Not set`'}`,
+        `**Thumbnail** › ${b.thumbnail ? '✅ Set' : '`Not set`'} · **Large images** › ${b.images.length ? `✅ ${b.images.length}` : '`None`'}`,
+        `**Fields** › ${b.fields.length} / ${MAX_FIELDS} · **Size (all)** › ${totalSize}`,
+        `**Last channel** › ${s.channelId ? `<#${s.channelId}>` : '`None yet`'}`,
     ];
-    const notes = [...problems.map((p) => `⛔ ${p}`), ...c.warnings.slice(0, 5).map((w) => `⚠️ ${w}`)];
-    if (c.warnings.length > 5) notes.push(`⚠️ …and ${c.warnings.length - 5} more emoji warning(s)`);
-    if (s.format === 'container' && s.fields.some((f) => f.inline)) notes.push('ℹ️ Inline fields are shown stacked in containers');
-    return { lines, notes };
+    const warnings = resolved.flatMap((r) => r.warnings);
+    const notes = [...problems.map((p) => `⛔ ${p}`), ...warnings.slice(0, 5).map((w) => `⚠️ ${w}`)];
+    if (warnings.length > 5) notes.push(`⚠️ …and ${warnings.length - 5} more emoji warning(s)`);
+    if (s.format === 'embed' && b.images.length > 1) notes.push('ℹ️ Embeds show only the first large image (containers show all)');
+    if (s.format === 'container' && b.fields.some((f) => f.inline)) notes.push('ℹ️ Inline fields are shown stacked in containers');
+    if (s.blocks.length > 1) notes.push('ℹ️ The live preview shows the selected one — press **Preview All** to see the whole message');
+    return `${lines.join('\n')}${notes.length ? `\n\n${notes.join('\n')}` : ''}${session.status ? `\n\n${session.status}` : ''}`;
 }
 
 function controlRows(session) {
     const s = session.state;
+    const b = activeBlock(s);
+    const u = unit(s);
     const id = (a) => `${PREFIX}:${session.sid}:${a}`;
     const btn = (a, label, style, disabled = false) =>
         new ButtonBuilder().setCustomId(id(a)).setLabel(label).setStyle(style).setDisabled(disabled);
 
-    const channelSelect = new ChannelSelectMenuBuilder()
-        .setCustomId(id('channel'))
-        .setPlaceholder('Channel to post in…')
-        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-        .setMinValues(1)
-        .setMaxValues(1);
-    if (s.channelId) channelSelect.setDefaultChannels(s.channelId);
+    const blockSelect = new StringSelectMenuBuilder()
+        .setCustomId(id('block'))
+        .setPlaceholder(`Choose which ${u} to edit…`)
+        .addOptions(
+            ...s.blocks.map((bl, i) =>
+                new StringSelectMenuOptionBuilder()
+                    .setLabel(trunc(`${u === 'embed' ? 'Embed' : 'Container'} ${blockName(bl, i)}`, 100))
+                    .setValue(String(i))
+                    .setDefault(i === s.active),
+            ),
+            ...(s.blocks.length < MAX_BLOCKS
+                ? [new StringSelectMenuOptionBuilder().setLabel(`➕ Add another ${u}`).setDescription(`Adds a new ${u} below the others`).setValue('new')]
+                : []),
+        );
 
     const fieldSelect = new StringSelectMenuBuilder().setCustomId(id('field')).setPlaceholder(
-        s.fields.length ? 'Edit, move or remove a field…' : 'No fields yet — use Add Field',
+        b.fields.length ? 'Edit, move or remove a field…' : 'No fields yet — use Add Field',
     );
-    if (s.fields.length) {
+    if (b.fields.length) {
         fieldSelect.addOptions(
-            s.fields.slice(0, MAX_FIELDS).map((f, i) =>
+            b.fields.slice(0, MAX_FIELDS).map((f, i) =>
                 new StringSelectMenuOptionBuilder()
                     .setLabel(trunc(`${i + 1}. ${f.name || '(no name)'}`, 100))
                     .setDescription(trunc(`${f.inline ? 'Inline' : 'Block'} · ${f.value || '(empty)'}`.replace(/\n/g, ' '), 100))
@@ -353,63 +383,63 @@ function controlRows(session) {
     }
 
     return [
-        new ActionRowBuilder().addComponents(channelSelect),
+        new ActionRowBuilder().addComponents(blockSelect),
         new ActionRowBuilder().addComponents(fieldSelect),
         new ActionRowBuilder().addComponents(
-            btn('content', 'Edit Content', ButtonStyle.Primary),
+            btn('content', 'Title & Description', ButtonStyle.Primary),
+            btn('images', 'Images', ButtonStyle.Primary),
             btn('authorfooter', 'Author & Footer', ButtonStyle.Secondary),
-            btn('color', 'Set Color', ButtonStyle.Secondary),
-            btn('images', 'Set Images', ButtonStyle.Secondary),
-            btn('addfield', `Add Field (${s.fields.length}/${MAX_FIELDS})`, ButtonStyle.Primary, s.fields.length >= MAX_FIELDS),
+            btn('color', 'Color', ButtonStyle.Secondary),
+            btn('addfield', `Add Field (${b.fields.length}/${MAX_FIELDS})`, ButtonStyle.Secondary, b.fields.length >= MAX_FIELDS),
         ),
         new ActionRowBuilder().addComponents(
-            btn('timestamp', s.timestamp ? 'Timestamp: On' : 'Timestamp: Off', s.timestamp ? ButtonStyle.Success : ButtonStyle.Secondary),
+            btn('timestamp', b.timestamp ? 'Timestamp: On' : 'Timestamp: Off', b.timestamp ? ButtonStyle.Success : ButtonStyle.Secondary),
+            btn('removeblock', `Remove ${u === 'embed' ? 'Embed' : 'Container'} ${s.active + 1}`, ButtonStyle.Danger, s.blocks.length <= 1),
             btn('switch', s.format === 'embed' ? 'Switch to Container' : 'Switch to Embed', ButtonStyle.Secondary),
-            btn('json', 'JSON / Raw Data', ButtonStyle.Secondary),
+            btn('json', 'JSON', ButtonStyle.Secondary),
             btn('emojihelp', 'Emoji Help', ButtonStyle.Secondary),
-            btn('reset', 'Reset Everything', ButtonStyle.Danger),
         ),
         new ActionRowBuilder().addComponents(
             btn('post', 'Post', ButtonStyle.Success),
-            btn('close', 'Close', ButtonStyle.Danger),
+            btn('previewall', 'Preview All', ButtonStyle.Primary),
+            btn('reset', 'Reset Everything', ButtonStyle.Danger),
+            btn('close', 'Close', ButtonStyle.Secondary),
         ),
     ];
 }
 
-/** Full dashboard payload for the current format. */
 function renderDashboard(session) {
     const s = session.state;
-    const c = resolveState(s, session.ctx);
-    const problems = limitProblems(s, c);
-    const { lines, notes } = panelLines(session, c, problems);
-    const status = session.status ? `\n\n${session.status}` : '';
-    const notesText = notes.length ? `\n\n${notes.join('\n')}` : '';
+    const resolved = resolveAll(s, session.ctx);
+    const problems = limitProblems(s, resolved);
+    const b = activeBlock(s);
+    const c = resolved[s.active];
+    const text = panelText(session, resolved, problems);
     const footer = 'Closes after 14 minutes of inactivity';
 
     if (s.format === 'embed') {
-        const panelText = `${lines.join('\n')}${notesText}${status}`;
         const panel = new EmbedBuilder()
             .setTitle('Embed Builder — Control Panel')
-            .setDescription(trunc(panelText, 4096))
+            .setDescription(trunc(text, 4096))
             .setColor(infoColor())
             .setFooter({ text: footer });
-        const budget = EMBED_LIMIT - Math.min(panelText.length, 4096) - 80;
+        const budget = EMBED_LIMIT - Math.min(text.length, 4096) - 200;
         return {
             content: '',
-            embeds: [buildEmbed(s, c, { budget, preview: true }), panel],
+            embeds: [buildEmbed(b, c, { budget, preview: true }), panel],
             components: controlRows(session),
             allowedMentions: { parse: [] },
         };
     }
 
-    const panelText = `### 🛠️ Control Panel\n${lines.join('\n')}${notesText}${status}\n-# ${footer}`;
-    const label = '-# 👁️ Live preview';
-    const budget = V2_TEXT_LIMIT - panelText.length - label.length - 50;
+    const panelContent = trunc(`### 🛠️ Control Panel\n${text}\n-# ${footer}`, 2500);
+    const label = `-# 👁️ Live preview · container ${s.active + 1} of ${s.blocks.length}`;
+    const budget = Math.max(200, V2_TEXT_LIMIT - panelContent.length - label.length - 50);
     return {
         components: [
             new TextDisplayBuilder().setContent(label),
-            buildContainer(s, c, { budget: Math.max(200, budget), preview: true }),
-            new ContainerBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(trunc(panelText, 3000))),
+            buildContainer(b, c, { budget, preview: true }),
+            new ContainerBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(panelContent)),
             ...controlRows(session),
         ],
         flags: MessageFlags.IsComponentsV2,
@@ -428,8 +458,8 @@ function renderChooser(session) {
                     [
                         'Which format do you want to build?',
                         '',
-                        '**Classic Embed** — the traditional Discord embed (title, fields, footer, color bar).',
-                        '**Components V2 Container** — the newer container layout. Custom emojis work everywhere in it.',
+                        '**Classic Embed**: the traditional Discord embed (title, fields, footer, color bar). Up to 10 embeds per message.',
+                        '**Components V2 Container**: the newer container layout. You can stack several containers, and custom emojis work everywhere in them.',
                         '',
                         '-# You can switch later without losing your content.',
                     ].join('\n'),
@@ -457,13 +487,11 @@ function textLabel(id, label, { value, max, style = TextInputStyle.Short, requir
     if (description) l.setDescription(description.slice(0, 100));
     return l;
 }
-
 function radioLabel(id, label, options) {
     return new LabelBuilder().setLabel(label).setRadioGroupComponent(
         new RadioGroupBuilder().setCustomId(id).setRequired(false).addOptions(options),
     );
 }
-
 function selectLabel(id, label, options, description) {
     const l = new LabelBuilder().setLabel(label).setStringSelectMenuComponent(
         new StringSelectMenuBuilder().setCustomId(id).setRequired(false).setMinValues(0).setMaxValues(1).addOptions(options),
@@ -496,48 +524,67 @@ const readSelect = (m, id) => {
         return null;
     }
 };
+const readChannel = (m, id) => {
+    try {
+        if (typeof m.fields.getSelectedChannels === 'function') {
+            const ch = m.fields.getSelectedChannels(id);
+            const first = ch?.first?.() ?? null;
+            if (first) return first.id;
+        }
+        return m.fields.getField(id)?.values?.[0] ?? null;
+    } catch {
+        return null;
+    }
+};
 
 const MODALS = {
-    content: (s) =>
-        new ModalBuilder().setTitle('Edit Content').addLabelComponents(
-            textLabel('title', 'Title', { value: s.title, max: 256, description: EMOJI_HINT, placeholder: 'My Embed Title' }),
+    content: (s) => {
+        const b = activeBlock(s);
+        return new ModalBuilder().setTitle(`Title & Description (${unit(s)} ${s.active + 1})`.slice(0, 45)).addLabelComponents(
+            textLabel('title', 'Title', { value: b.title, max: 256, description: EMOJI_HINT, placeholder: 'My Title' }),
             textLabel('description', 'Description', {
-                value: s.description, max: 4000, style: TextInputStyle.Paragraph,
+                value: b.description, max: 4000, style: TextInputStyle.Paragraph,
                 description: `${EMOJI_HINT}. Markdown works.`, placeholder: 'Write your description here...',
             }),
-        ),
-    authorfooter: (s) =>
-        new ModalBuilder().setTitle('Author & Footer').addLabelComponents(
-            textLabel('author_name', 'Author name (blank = remove)', { value: s.author?.name, max: 256 }),
-            textLabel('author_icon', 'Author icon URL (optional)', { value: s.author?.iconUrl, max: 1000, placeholder: 'https://example.com/icon.png' }),
-            textLabel('author_url', 'Author link URL (optional)', { value: s.author?.url, max: 1000, placeholder: 'https://example.com' }),
-            textLabel('footer_text', 'Footer text (blank = remove)', { value: s.footer?.text, max: 2048 }),
-            textLabel('footer_icon', 'Footer icon URL (optional)', { value: s.footer?.iconUrl, max: 1000, placeholder: 'https://example.com/icon.png' }),
-        ),
-    color: (s) =>
-        new ModalBuilder().setTitle('Set Color').addLabelComponents(
+        );
+    },
+    images: (s) => {
+        const b = activeBlock(s);
+        return new ModalBuilder().setTitle(`Images (${unit(s)} ${s.active + 1})`.slice(0, 45)).addLabelComponents(
+            textLabel('thumbnail', 'Small image / thumbnail URL', {
+                value: b.thumbnail, max: 1000, placeholder: 'https://example.com/small.png',
+                description: 'Shown small on the right. Blank = remove.',
+            }),
+            textLabel('images', 'Large image URL(s)', {
+                value: b.images.join('\n'), max: 4000, style: TextInputStyle.Paragraph, placeholder: 'https://example.com/big.png',
+                description: 'One URL per line. Containers show up to 10, embeds show the first.',
+            }),
+        );
+    },
+    authorfooter: (s) => {
+        const b = activeBlock(s);
+        return new ModalBuilder().setTitle('Author & Footer').addLabelComponents(
+            textLabel('author_name', 'Author name (blank = remove)', { value: b.author?.name, max: 256 }),
+            textLabel('author_icon', 'Author icon URL (optional)', { value: b.author?.iconUrl, max: 1000, placeholder: 'https://example.com/icon.png' }),
+            textLabel('author_url', 'Author link URL (optional)', { value: b.author?.url, max: 1000, placeholder: 'https://example.com' }),
+            textLabel('footer_text', 'Footer text (blank = remove)', { value: b.footer?.text, max: 2048 }),
+            textLabel('footer_icon', 'Footer icon URL (optional)', { value: b.footer?.iconUrl, max: 1000, placeholder: 'https://example.com/icon.png' }),
+        );
+    },
+    color: (s) => {
+        const b = activeBlock(s);
+        return new ModalBuilder().setTitle('Set Color').addLabelComponents(
             selectLabel(
                 'preset',
                 'Preset',
                 COLOR_PRESETS.map((p) =>
-                    new StringSelectMenuOptionBuilder()
-                        .setLabel(p.label)
-                        .setValue(p.value)
-                        .setDefault((s.color ?? 'default') === p.value),
+                    new StringSelectMenuOptionBuilder().setLabel(p.label).setValue(p.value).setDefault((b.color ?? 'default') === p.value),
                 ),
                 'Ignored if you type a custom hex below',
             ),
             textLabel('hex', 'Custom hex (optional)', { max: 7, placeholder: '#5865F2' }),
-        ),
-    images: (s) =>
-        new ModalBuilder().setTitle('Set Images').addLabelComponents(
-            textLabel('thumbnail', 'Thumbnail URL (blank = remove)', {
-                value: s.thumbnail, max: 1000, placeholder: 'https://example.com/thumb.png', description: 'Small image top-right',
-            }),
-            textLabel('image', 'Large image URL (blank = remove)', {
-                value: s.image, max: 1000, placeholder: 'https://example.com/image.png', description: 'Full-width image at the bottom',
-            }),
-        ),
+        );
+    },
     addfield: () =>
         new ModalBuilder().setTitle('Add Field').addLabelComponents(
             textLabel('name', 'Field name', { max: 256, required: true, description: EMOJI_HINT, placeholder: 'Field Title' }),
@@ -548,8 +595,9 @@ const MODALS = {
             ]),
         ),
     editfield: (s, idx) => {
-        const f = s.fields[idx];
-        const positions = s.fields.slice(0, MAX_FIELDS).map((_, i) =>
+        const b = activeBlock(s);
+        const f = b.fields[idx];
+        const positions = b.fields.slice(0, MAX_FIELDS).map((_, i) =>
             new StringSelectMenuOptionBuilder().setLabel(`Position ${i + 1}`).setValue(String(i)).setDefault(i === idx),
         );
         return new ModalBuilder().setTitle(`Edit Field ${idx + 1}`).addLabelComponents(
@@ -564,6 +612,20 @@ const MODALS = {
                 { label: 'Keep it', value: 'keep', default: true },
                 { label: 'Remove it', value: 'delete' },
             ]),
+        );
+    },
+    post: (s) => {
+        const select = new ChannelSelectMenuBuilder()
+            .setCustomId('channel')
+            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .setMinValues(1)
+            .setMaxValues(1);
+        if (s.channelId) select.setDefaultChannels(s.channelId);
+        return new ModalBuilder().setTitle('Post Message').addLabelComponents(
+            new LabelBuilder()
+                .setLabel('Channel')
+                .setDescription(`Where to post ${s.blocks.length > 1 ? `all ${s.blocks.length} ${unit(s)}s` : `the ${unit(s)}`}`)
+                .setChannelSelectMenuComponent(select),
         );
     },
 };
@@ -589,85 +651,92 @@ async function promptModal(session, i, kind, ...args) {
 
 function applyModal(session, kind, m, idx) {
     const s = session.state;
+    const b = activeBlock(s);
     const problems = [];
 
     if (kind === 'content') {
-        s.title = readText(m, 'title') || null;
-        s.description = readText(m, 'description') || null;
-        session.status = '✅ Content updated';
+        b.title = readText(m, 'title') || null;
+        b.description = readText(m, 'description') || null;
+        session.status = '✅ Title & description updated';
+    } else if (kind === 'images') {
+        const thumb = readText(m, 'thumbnail');
+        const list = readText(m, 'images').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+        const good = list.filter(isValidUrl);
+        if (thumb && !isValidUrl(thumb)) problems.push('the small image must be an https:// link (kept the previous one)');
+        else b.thumbnail = thumb || null;
+        if (good.length < list.length) problems.push(`${list.length - good.length} large image link(s) weren't valid https:// links and were skipped`);
+        b.images = good.slice(0, MAX_GALLERY);
+        session.status = problems.length ? `⚠️ Images updated, but ${problems.join('; ')}` : '✅ Images updated';
     } else if (kind === 'authorfooter') {
         const name = readText(m, 'author_name');
         const icon = readText(m, 'author_icon');
         const url = readText(m, 'author_url');
         const ftext = readText(m, 'footer_text');
         const ficon = readText(m, 'footer_icon');
-        if (icon && !isValidUrl(icon)) problems.push('Author icon must be an https:// URL');
-        if (url && !isValidUrl(url)) problems.push('Author link must be an https:// URL');
-        if (ficon && !isValidUrl(ficon)) problems.push('Footer icon must be an https:// URL');
-        s.author = name ? { name, iconUrl: icon && isValidUrl(icon) ? icon : null, url: url && isValidUrl(url) ? url : null } : null;
-        s.footer = ftext ? { text: ftext, iconUrl: ficon && isValidUrl(ficon) ? ficon : null } : null;
-        session.status = problems.length ? `⚠️ Saved, but: ${problems.join('; ')}` : '✅ Author & footer updated';
+        if (icon && !isValidUrl(icon)) problems.push('author icon must be an https:// URL');
+        if (url && !isValidUrl(url)) problems.push('author link must be an https:// URL');
+        if (ficon && !isValidUrl(ficon)) problems.push('footer icon must be an https:// URL');
+        b.author = name ? { name, iconUrl: isValidUrl(icon) ? icon : null, url: isValidUrl(url) ? url : null } : null;
+        b.footer = ftext ? { text: ftext, iconUrl: isValidUrl(ficon) ? ficon : null } : null;
+        session.status = problems.length ? `⚠️ Saved, but ${problems.join('; ')}` : '✅ Author & footer updated';
     } else if (kind === 'color') {
         const hex = readText(m, 'hex');
         const preset = readSelect(m, 'preset');
         if (hex) {
             if (!isValidHex(hex)) {
-                session.status = `⚠️ \`${trunc(hex, 10)}\` isn't a valid hex color — use #RRGGBB (e.g. #5865F2)`;
+                session.status = `⚠️ ${safeCode(hex, 10)} isn't a valid hex color. Use #RRGGBB (e.g. #5865F2)`;
                 return;
             }
-            s.color = normHex(hex);
+            b.color = normHex(hex);
         } else if (preset) {
-            s.color = preset === 'default' ? null : preset;
+            b.color = preset === 'default' ? null : preset;
         }
-        if (s.color === 'none' && s.format === 'embed') session.status = '✅ Color updated (embeds always have a color bar — the default is used)';
-        else session.status = '✅ Color updated';
-    } else if (kind === 'images') {
-        const thumb = readText(m, 'thumbnail');
-        const image = readText(m, 'image');
-        if (thumb && !isValidUrl(thumb)) problems.push('Thumbnail must be an https:// link');
-        if (image && !isValidUrl(image)) problems.push('Image must be an https:// link');
-        if (!thumb || isValidUrl(thumb)) s.thumbnail = thumb || null;
-        if (!image || isValidUrl(image)) s.image = image || null;
-        session.status = problems.length ? `⚠️ ${problems.join('; ')} (kept the previous one)` : '✅ Images updated';
+        session.status = b.color === 'none' && s.format === 'embed'
+            ? '✅ Color updated (embeds always have a color bar, so the default is used)'
+            : '✅ Color updated';
     } else if (kind === 'addfield') {
-        if (s.fields.length >= MAX_FIELDS) {
-            session.status = `⚠️ Embeds can have at most ${MAX_FIELDS} fields`;
+        if (b.fields.length >= MAX_FIELDS) {
+            session.status = `⚠️ Each ${unit(s)} can have at most ${MAX_FIELDS} fields`;
             return;
         }
-        s.fields.push({ name: readText(m, 'name'), value: readText(m, 'value'), inline: readRadio(m, 'inline') === 'yes' });
-        session.status = `✅ Field ${s.fields.length} added`;
+        b.fields.push({ name: readText(m, 'name'), value: readText(m, 'value'), inline: readRadio(m, 'inline') === 'yes' });
+        session.status = `✅ Field ${b.fields.length} added`;
     } else if (kind === 'editfield') {
-        if (!s.fields[idx]) {
+        if (!b.fields[idx]) {
             session.status = '⚠️ That field no longer exists';
             return;
         }
         if (readRadio(m, 'delete') === 'delete') {
-            s.fields.splice(idx, 1);
+            b.fields.splice(idx, 1);
             session.status = `✅ Field ${idx + 1} removed`;
             return;
         }
         const field = { name: readText(m, 'name'), value: readText(m, 'value'), inline: readRadio(m, 'inline') === 'yes' };
         const target = Number.parseInt(readSelect(m, 'position') ?? String(idx), 10);
-        s.fields.splice(idx, 1);
-        const to = Number.isInteger(target) ? Math.min(Math.max(target, 0), s.fields.length) : idx;
-        s.fields.splice(to, 0, field);
+        b.fields.splice(idx, 1);
+        const to = Number.isInteger(target) ? Math.min(Math.max(target, 0), b.fields.length) : idx;
+        b.fields.splice(to, 0, field);
         session.status = to === idx ? `✅ Field ${idx + 1} updated` : `✅ Field moved to position ${to + 1}`;
     }
 }
 
 async function handlePost(session, i) {
     const s = session.state;
-    const guild = i.guild;
-    const c = resolveState(s, session.ctx);
-    const problems = limitProblems(s, c);
+    const m = await promptModal(session, i, 'post');
+    if (!m) return;
+    const channelId = readChannel(m, 'channel');
+    if (channelId) s.channelId = channelId;
 
-    if (isEmpty(s)) problems.unshift('Add at least a title, description, field, author or image first');
-    if (!s.channelId) problems.unshift('Pick a channel in the "Channel to post in" menu first');
+    const guild = m.guild;
+    const resolved = resolveAll(s, session.ctx);
+    const problems = limitProblems(s, resolved);
+    if (s.blocks.every(blockEmpty)) problems.unshift('add some content first');
+    if (!s.channelId) problems.unshift('pick a channel');
 
     let channel = null;
     if (!problems.length) {
         channel = await guild.channels.fetch(s.channelId).catch(() => null);
-        if (!channel?.isTextBased?.()) problems.push('That channel no longer exists');
+        if (!channel?.isTextBased?.()) problems.push('that channel no longer exists');
     }
     if (channel) {
         const me = guild.members.me ?? (await guild.members.fetchMe());
@@ -678,24 +747,21 @@ async function handlePost(session, i) {
             ...(s.format === 'embed' ? [[PermissionFlagsBits.EmbedLinks, 'Embed Links']] : []),
         ].filter(([flag]) => !botPerms?.has(flag)).map(([, n]) => n);
         if (need.length) problems.push(`I need **${need.join(', ')}** in <#${channel.id}>`);
-        const userPerms = channel.permissionsFor(i.member);
-        if (userPerms && !userPerms.has(PermissionFlagsBits.SendMessages)) {
-            problems.push(`You can't send messages in <#${channel.id}> yourself`);
-        }
+        const userPerms = channel.permissionsFor(m.member);
+        if (userPerms && !userPerms.has(PermissionFlagsBits.SendMessages)) problems.push(`you can't send messages in <#${channel.id}> yourself`);
     }
 
     if (problems.length) {
         session.status = `⛔ Not posted: ${problems.join('; ')}`;
-        return i.update(renderDashboard(session));
+        return m.update(renderDashboard(session));
     }
 
-    await i.deferUpdate();
-
-    const canEveryone = i.memberPermissions?.has(PermissionFlagsBits.MentionEveryone);
-    const allowedMentions = { parse: canEveryone ? ['users', 'roles', 'everyone'] : ['users'] };
-    const payload = s.format === 'embed'
-        ? { embeds: [buildEmbed(s, c)], allowedMentions }
-        : { components: [buildContainer(s, c)], flags: MessageFlags.IsComponentsV2, allowedMentions };
+    await m.deferUpdate();
+    const canEveryone = m.memberPermissions?.has(PermissionFlagsBits.MentionEveryone);
+    const payload = {
+        ...messagePayload(s, resolved),
+        allowedMentions: { parse: canEveryone ? ['users', 'roles', 'everyone'] : ['users'] },
+    };
 
     let sent;
     try {
@@ -703,29 +769,41 @@ async function handlePost(session, i) {
     } catch (error) {
         logger.warn(`[EmbedBuilder] Post failed in guild ${guild.id}: ${error.message}`);
         session.status = `⛔ Discord rejected the message: ${trunc(error.message, 200)}`;
-        return i.editReply(renderDashboard(session));
+        return m.editReply(renderDashboard(session));
     }
 
-    const extra = [];
-    if (c.external && !channel.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.UseExternalEmojis)) {
-        extra.push('I lack **Use External Emojis** there, so emojis from other servers may show as text');
+    const external = resolved.some((r) => r.external);
+    const extra = external && !channel.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.UseExternalEmojis)
+        ? '\n⚠️ I lack **Use External Emojis** there, so emojis from other servers may show as text'
+        : '';
+    session.status = `✅ Posted to <#${channel.id}>: [jump to message](${sent.url})${extra}`;
+    logger.info(`[EmbedBuilder] ${m.user.tag} posted ${s.blocks.length} ${unit(s)}(s) in #${channel.name} (${guild.id})`);
+    return m.editReply(renderDashboard(session));
+}
+
+async function handlePreviewAll(session, i) {
+    const s = session.state;
+    const resolved = resolveAll(s, session.ctx);
+    const problems = limitProblems(s, resolved);
+    if (s.blocks.every(blockEmpty)) return i.reply({ content: 'Nothing to preview yet. Add some content first.', flags: MessageFlags.Ephemeral });
+    if (problems.length) {
+        return i.reply({ content: `This can't be posted yet:\n${problems.map((p) => `• ${p}`).join('\n')}`, flags: MessageFlags.Ephemeral });
     }
-    session.status = `✅ Posted to <#${channel.id}> — [jump to message](${sent.url})${extra.length ? `\n⚠️ ${extra.join('; ')}` : ''}`;
-    logger.info(`[EmbedBuilder] ${i.user.tag} posted a ${s.format} in #${channel.name} (${guild.id})`);
-    return i.editReply(renderDashboard(session));
+    const payload = messagePayload(s, resolved);
+    return i.reply({ ...payload, flags: (payload.flags ?? 0) | MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 }
 
 async function handleJson(session, i) {
     const s = session.state;
-    const c = resolveState(s, session.ctx);
-    const data = s.format === 'embed' ? buildEmbed(s, c).toJSON() : { flags: MessageFlags.IsComponentsV2, components: [buildContainer(s, c).toJSON()] };
+    const payload = messagePayload(s, resolveAll(s, session.ctx));
+    const data = s.format === 'embed'
+        ? { embeds: payload.embeds.map((e) => e.toJSON()) }
+        : { flags: MessageFlags.IsComponentsV2, components: payload.components.map((c) => c.toJSON()) };
     const json = JSON.stringify(data, null, 2);
-    if (json.length <= 1900) {
-        return i.reply({ content: `\`\`\`json\n${json}\n\`\`\``, flags: MessageFlags.Ephemeral });
-    }
+    if (json.length <= 1900) return i.reply({ content: `\`\`\`json\n${json}\n\`\`\``, flags: MessageFlags.Ephemeral });
     return i.reply({
-        content: 'The JSON is too long to show inline — see the attached file.',
-        files: [new AttachmentBuilder(Buffer.from(json, 'utf-8'), { name: s.format === 'embed' ? 'embed.json' : 'container.json' })],
+        content: 'The JSON is too long to show here, so it is attached as a file.',
+        files: [new AttachmentBuilder(Buffer.from(json, 'utf-8'), { name: 'message.json' })],
         flags: MessageFlags.Ephemeral,
     });
 }
@@ -738,8 +816,8 @@ async function handleEmojiHelp(session, i) {
         '• **Standard emojis:** paste them directly (Windows: `Win + .`, Mac: `Ctrl + Cmd + Space`, phone: emoji keyboard). Common names like `:fire:` or `:white_check_mark:` also work.',
         '• **Custom emojis (any server the bot is in):** type `:emoji_name:` and it is converted automatically. You can also paste the full form `<:name:id>`.',
         '• In **classic embeds**, custom emojis can\'t show in the author or footer. They are shown as `:name:` there. Containers support them everywhere.',
-        '• If the bot isn\'t in an emoji\'s server, the emoji shows as `:name:` and the dashboard warns you.',
-        '• The preview may show `:name:` for other servers\' emojis if @everyone lacks **Use External Emojis** here. The posted message uses the bot\'s own permission.',
+        '• If the bot isn\'t in an emoji\'s server, it shows as `:name:` and the dashboard warns you.',
+        '• Previews may show `:name:` for other servers\' emojis if @everyone lacks **Use External Emojis** here. The posted message uses the bot\'s own permission.',
     ];
     if (names.length) lines.push('', `**Some emojis the bot can use:** ${names.map((n) => `\`:${n}:\``).join(' ')}`);
     return i.reply({ content: lines.join('\n'), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
@@ -747,6 +825,7 @@ async function handleEmojiHelp(session, i) {
 
 async function handleAction(session, i, action) {
     const s = session.state;
+    const b = activeBlock(s);
 
     switch (action) {
         case 'pick_embed':
@@ -757,30 +836,49 @@ async function handleAction(session, i, action) {
 
         case 'switch':
             s.format = s.format === 'embed' ? 'container' : 'embed';
-            session.status = `✅ Switched to ${s.format === 'embed' ? 'classic embed' : 'Components V2 container'}`;
+            session.status = `✅ Switched to ${s.format === 'embed' ? 'classic embeds' : 'Components V2 containers'}`;
             return remount(session, i);
 
-        case 'channel':
-            s.channelId = i.values[0];
-            session.status = `✅ Will post to <#${s.channelId}>`;
+        case 'block': {
+            const v = i.values[0];
+            if (v === 'new') {
+                if (s.blocks.length >= MAX_BLOCKS) {
+                    session.status = `⚠️ A message can have at most ${MAX_BLOCKS} ${unit(s)}s`;
+                } else {
+                    s.blocks.push(freshBlock());
+                    s.active = s.blocks.length - 1;
+                    session.status = `✅ Added ${unit(s)} ${s.active + 1}. You're now editing it`;
+                }
+            } else {
+                s.active = Math.min(Number.parseInt(v, 10) || 0, s.blocks.length - 1);
+                session.status = `✅ Now editing ${unit(s)} ${s.active + 1}`;
+            }
+            return i.update(renderDashboard(session));
+        }
+
+        case 'removeblock':
+            if (s.blocks.length > 1) {
+                s.blocks.splice(s.active, 1);
+                session.status = `✅ Removed ${unit(s)} ${s.active + 1}`;
+                s.active = Math.min(s.active, s.blocks.length - 1);
+            }
             return i.update(renderDashboard(session));
 
         case 'timestamp':
-            s.timestamp = !s.timestamp;
-            session.status = `✅ Timestamp ${s.timestamp ? 'on' : 'off'}`;
+            b.timestamp = !b.timestamp;
+            session.status = `✅ Timestamp ${b.timestamp ? 'on' : 'off'}`;
             return i.update(renderDashboard(session));
 
         case 'reset': {
-            const { format, channelId } = s;
-            session.state = { ...freshState(format), channelId };
+            session.state = { ...freshState(s.format), channelId: s.channelId };
             session.status = '✅ Everything reset (format and channel kept)';
             return i.update(renderDashboard(session));
         }
 
         case 'content':
+        case 'images':
         case 'authorfooter':
         case 'color':
-        case 'images':
         case 'addfield': {
             const m = await promptModal(session, i, action);
             if (!m) return;
@@ -790,7 +888,7 @@ async function handleAction(session, i, action) {
 
         case 'field': {
             const idx = Number.parseInt(i.values[0], 10);
-            if (!s.fields[idx]) {
+            if (!b.fields[idx]) {
                 session.status = '⚠️ That field no longer exists';
                 return i.update(renderDashboard(session));
             }
@@ -802,13 +900,14 @@ async function handleAction(session, i, action) {
 
         case 'post':
             return handlePost(session, i);
+        case 'previewall':
+            return handlePreviewAll(session, i);
         case 'json':
             return handleJson(session, i);
         case 'emojihelp':
             return handleEmojiHelp(session, i);
 
         case 'close':
-            session.closing = true;
             session.collector?.stop('closed');
             if (i.message.flags?.has?.(MessageFlags.IsComponentsV2)) {
                 return i.update({ components: [new TextDisplayBuilder().setContent('Embed builder closed.')] });
@@ -824,21 +923,19 @@ async function handleAction(session, i, action) {
 // session plumbing
 // ---------------------------------------------------------------------------
 
-/** Mounts the dashboard on a NEW ephemeral message (needed because a message can't switch between
- *  embed and Components V2 layouts) and deletes the old one. */
+/** A message can't switch between embed and Components V2 layouts, so the dashboard moves to a
+ *  new ephemeral message and the old one is deleted. */
 async function remount(session, i) {
     await i.deferUpdate();
     const payload = renderDashboard(session);
-    const flags = (payload.flags ?? 0) | MessageFlags.Ephemeral;
-    const msg = await i.followUp({ ...payload, flags });
+    const msg = await i.followUp({ ...payload, flags: (payload.flags ?? 0) | MessageFlags.Ephemeral });
     session.lastInteraction = i;
     attachCollector(session, msg);
-    await i.deleteReply().catch(() => {}); // removes the previous dashboard / chooser
+    await i.deleteReply().catch(() => {});
 }
 
 function attachCollector(session, message) {
     session.collector?.stop('remount');
-    session.message = message;
     const collector = message.createMessageComponentCollector({
         idle: IDLE_MS,
         filter: (i) => i.user.id === session.userId && i.customId.startsWith(`${PREFIX}:${session.sid}:`),
@@ -852,11 +949,11 @@ function attachCollector(session, message) {
             await handleAction(session, i, action);
         } catch (error) {
             if (IGNORABLE_CODES.has(error?.code)) {
-                logger.debug(`[EmbedBuilder] Ignored stale interaction (${error.code}) for "${action}"`);
+                logger.warn(`[EmbedBuilder] "${action}" was already answered by another handler (${error.code}). Make your interactionCreate router ignore custom IDs starting with "${PREFIX}:".`);
                 return;
             }
             logger.error(`[EmbedBuilder] Action "${action}" failed:`, error);
-            const content = '❌ That action failed. Your content is still here — please try again.';
+            const content = '❌ That action failed. Your content is still here, so please try again.';
             try {
                 if (i.deferred || i.replied) await i.followUp({ content, flags: MessageFlags.Ephemeral });
                 else await i.reply({ content, flags: MessageFlags.Ephemeral });
@@ -869,7 +966,6 @@ function attachCollector(session, message) {
         const key = `${session.guildId}:${session.userId}`;
         if (sessions.get(key) === session) sessions.delete(key);
         if (reason === 'closed') return;
-        // idle / replaced: strip the controls from the dashboard that is currently shown
         const note = reason === 'idle' ? 'Embed builder closed after inactivity.' : 'Embed builder closed because you opened a new one.';
         const isV2 = message.flags?.has?.(MessageFlags.IsComponentsV2);
         const edit = isV2
@@ -887,7 +983,7 @@ export default {
     slashOnly: true,
     data: new SlashCommandBuilder()
         .setName('embedbuilder')
-        .setDescription('Build and post a custom embed or Components V2 container with live preview')
+        .setDescription('Build and post custom embeds or Components V2 containers with live preview')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
         .addStringOption((o) =>
             o.setName('format')
@@ -920,13 +1016,11 @@ export default {
             };
 
             const key = `${session.guildId}:${session.userId}`;
-            const previous = sessions.get(key);
-            if (previous) previous.collector?.stop('replaced');
+            sessions.get(key)?.collector?.stop('replaced');
             sessions.set(key, session);
 
             await interaction.editReply(format ? renderDashboard(session) : renderChooser(session));
-            const message = await interaction.fetchReply();
-            attachCollector(session, message);
+            attachCollector(session, await interaction.fetchReply());
         } catch (error) {
             logger.error('[EmbedBuilder] Failed to open:', error);
             const content = '❌ Failed to open the embed builder. Please try again.';
