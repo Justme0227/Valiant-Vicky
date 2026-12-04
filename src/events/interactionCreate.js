@@ -36,6 +36,28 @@ const COMMAND_ERROR_SUBTYPES = {
   greroll: 'giveaway_failed',
 };
 
+/**
+ * Custom ID prefixes whose buttons, menus and modals are handled by collectors /
+ * awaitModalSubmit inside a command. The router must never answer these.
+ */
+const INLINE_HANDLED_PREFIXES = ['eb_main:', 'welcome_editor:'];
+
+function isInlineHandled(customId = '') {
+  return INLINE_HANDLED_PREFIXES.some((prefix) => customId.startsWith(prefix));
+}
+
+/**
+ * A component/modal with no registered handler may still be handled by a collector in a command.
+ * Collectors answer within a moment, so wait briefly and only report "not available" if nobody
+ * responded. Previously the error was sent immediately, which raced the collector and produced
+ * "Configuration Error" popups even though the action had worked.
+ */
+async function unhandledAfterGrace(interaction, makeError) {
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  if (interaction.replied || interaction.deferred) return;
+  throw makeError();
+}
+
 function withTraceContext(context = {}, traceContext = {}) {
   return {
     traceId: traceContext.traceId,
@@ -306,6 +328,9 @@ export default {
               await interaction.respond([]);
             }
           }
+        } else if (interaction.isMessageComponent() && isInlineHandled(interaction.customId)) {
+          // Handled by a collector inside the command (embed builder, welcome editor).
+          return;
         } else if (interaction.isButton()) {
           if (interaction.customId.startsWith('shared_todo_')) {
             const parts = interaction.customId.split('_');
@@ -342,12 +367,13 @@ export default {
               return;
             }
 
-            throw createError(
+            await unhandledAfterGrace(interaction, () => createError(
               `No button handler found for ${customId}`,
               ErrorTypes.CONFIGURATION,
               'This button is not available.',
               withTraceContext({ customId }, interactionTraceContext)
-            );
+            ));
+            return;
           }
 
           try {
@@ -368,12 +394,13 @@ export default {
               return;
             }
 
-            throw createError(
+            await unhandledAfterGrace(interaction, () => createError(
               `No select menu handler found for ${customId}`,
               ErrorTypes.CONFIGURATION,
               'This select menu is not available.',
               withTraceContext({ customId }, interactionTraceContext)
-            );
+            ));
+            return;
           }
 
           try {
@@ -399,7 +426,8 @@ export default {
           }
 
           if (
-            interaction.customId.startsWith('app_review_')
+            isInlineHandled(interaction.customId)
+            || interaction.customId.startsWith('app_review_')
             || interaction.customId.startsWith('jtc_')
             || interaction.customId.startsWith('config_wizard_modal:')
             || interaction.customId.startsWith('log_dash_channel_modal:')
@@ -421,12 +449,13 @@ export default {
               return;
             }
 
-            throw createError(
+            await unhandledAfterGrace(interaction, () => createError(
               `No modal handler found for ${customId}`,
               ErrorTypes.CONFIGURATION,
               'This form is not available.',
               withTraceContext({ customId }, interactionTraceContext)
-            );
+            ));
+            return;
           }
 
           try {
