@@ -20,7 +20,7 @@ import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleTicketPanelSelect, PANEL_SELECT_ID } from '../utils/ticketPanel.js';
-import { handleReactionRoleAllButton, isReactionRoleAllButton } from '../utils/reactionRoleButtons.js';
+const isReactionRoleAllButton = (id) => id === 'rr_all_add' || id === 'rr_all_remove';
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -344,6 +344,7 @@ export default {
         } else if (interaction.isButton() && isReactionRoleAllButton(interaction.customId)) {
           // Reaction role panel: Get All Roles / Remove All Roles.
           try {
+            const { handleReactionRoleAllButton } = await import('../utils/reactionRoleButtons.js');
             await handleReactionRoleAllButton(interaction, client);
           } catch (error) {
             await handleInteractionError(interaction, error, withTraceContext({
