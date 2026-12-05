@@ -7,6 +7,7 @@ import { logger } from '../../utils/logger.js';
 import { handleInteractionError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 
 import ticketConfig from './modules/ticket_dashboard.js';
+import { openTicketPanelEditor } from '../../utils/ticketPanel.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -90,6 +91,11 @@ export default {
             subcommand
                 .setName("dashboard")
                 .setDescription("Open the interactive ticket system dashboard"),
+        )
+        .addSubcommand((subcommand) =>
+            subcommand
+                .setName("panel")
+                .setDescription("Design the ticket panel: stacked embeds, images, emojis and a ticket-type dropdown"),
         ),
     category: "ticket",
 
@@ -116,6 +122,15 @@ export default {
 
         if (subcommand === "dashboard") {
             return ticketConfig.execute(interaction, config, client);
+        }
+
+        if (subcommand === "panel") {
+            try {
+                return await openTicketPanelEditor(interaction, client);
+            } catch (error) {
+                logger.error('Ticket panel editor failed to open', { error: error.message, guildId: interaction.guildId });
+                return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Could not open the ticket panel editor. Please try again.' });
+            }
         }
 
         if (subcommand === "setup") {
@@ -183,7 +198,7 @@ description: panelMessage,
                     });
                 }
 
-                let successMessage = `The ticket creation panel has been sent to ${panelChannel}.`;
+                let successMessage = `The ticket creation panel has been sent to ${panelChannel}. Use \`/ticket panel\` to add images, emojis, more embeds and a ticket-type dropdown.\n\n`;
                 
                 if (categoryChannel) {
                     successMessage += `New tickets will be created in the **${categoryChannel.name}** category.`;
