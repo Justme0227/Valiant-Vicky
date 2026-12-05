@@ -54,6 +54,10 @@ const formatEmoji = (e) => `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`;
 let appEmojiCache = { at: 0, clientId: null, emojis: new Map() };
 const guildEmojiCache = new Map(); // guildId -> { at, emojis }
 
+/** Never let an emoji lookup hold up a button/command (Discord only waits 3 seconds). */
+const withTimeout = (promise, ms = 1200) =>
+    Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
+
 /**
  * Many bots turn off the emoji cache to save memory, so guild.emojis.cache can be empty.
  * Fetch the server's emojis straight from Discord (cached here for 5 minutes).
@@ -64,7 +68,7 @@ async function fetchGuildEmojis(guild, refresh) {
     if (!refresh && hit && Date.now() - hit.at < 5 * 60_000) return hit.emojis;
     let emojis = guild.emojis?.cache ?? new Map();
     try {
-        const fetched = await guild.emojis.fetch();
+        const fetched = await withTimeout(guild.emojis.fetch());
         if (fetched?.size !== undefined) emojis = fetched;
     } catch {
         // keep whatever is cached
@@ -80,16 +84,17 @@ async function fetchGuildEmojis(guild, refresh) {
  */
 export async function createEmojiContext(client, guild, { refresh = false } = {}) {
     const fresh = Date.now() - appEmojiCache.at < 10 * 60_000 && appEmojiCache.clientId === client.user?.id;
-    if (refresh || !fresh) {
-        let emojis = new Map();
+    const appPromise = (async () => {
+        if (!refresh && fresh) return;
+        let emojis = appEmojiCache.emojis;
         try {
-            if (client.application?.emojis?.fetch) emojis = await client.application.emojis.fetch();
+            if (client.application?.emojis?.fetch) emojis = await withTimeout(client.application.emojis.fetch());
         } catch {
-            // no application emojis / no access: fine
+            // no application emojis / slow: keep what we had
         }
         appEmojiCache = { at: Date.now(), clientId: client.user?.id, emojis };
-    }
-    const guildEmojis = await fetchGuildEmojis(guild, refresh);
+    })();
+    const [guildEmojis] = await Promise.all([fetchGuildEmojis(guild, refresh), appPromise]);
     return { client, guild, appEmojis: appEmojiCache.emojis, guildEmojis };
 }
 
