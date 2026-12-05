@@ -40,6 +40,7 @@ function normaliseDesign(design = {}) {
     return {
         embeds,
         showRoleList: design.showRoleList !== false,
+        showAllButtons: design.showAllButtons !== false,
         roleListTitle: design.roleListTitle || 'Available Roles',
         roleListFormat: design.roleListFormat || '• {role}',
         placeholder: design.placeholder || 'Select your roles',
@@ -202,6 +203,12 @@ async function buildPanelPayload(guild, panelData, design, { disabled = false } 
                     return o;
                 })),
         ));
+        if (design.showAllButtons) {
+            components.push(new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('rr_all_add').setLabel('Get All Roles').setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(disabled),
+                new ButtonBuilder().setCustomId('rr_all_remove').setLabel('Remove All Roles').setEmoji('❌').setStyle(ButtonStyle.Danger).setDisabled(disabled),
+            ));
+        }
     }
 
     return { embeds, components, warnings: [...new Set(warnings)], chars };
@@ -840,6 +847,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                 { name: 'Small image', value: layer.thumbnail ? '✅ set' : '—', inline: true },
                 { name: 'Large image', value: layer.image ? '✅ set' : '—', inline: true },
                 { name: 'Color', value: layer.color != null ? `#${layer.color.toString(16).padStart(6, '0')}` : 'default', inline: true },
+                { name: 'Get All / Remove All buttons', value: draft.showAllButtons ? '✅ Shown' : '❌ Hidden', inline: false },
                 { name: 'Available Roles list', value: draft.showRoleList ? `✅ Shown as **${truncateText(draft.roleListTitle, 100)}** (on the last layer)` : '❌ Hidden', inline: false },
                 { name: 'Dropdown', value: truncateText(`Placeholder: *${draft.placeholder}*\n${roleLines.join('\n') || 'No roles'}`, 1024), inline: false },
             )
@@ -877,7 +885,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
         rows.push(new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId(id('text')).setLabel('Edit Text').setEmoji('📝').setStyle(ButtonStyle.Primary),
             new ButtonBuilder().setCustomId(id('images')).setLabel('Images').setEmoji('🖼️').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId(id('rolelist')).setLabel('Available Roles').setEmoji('📋').setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId(id('rolelist')).setLabel('Roles List & Buttons').setEmoji('📋').setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId(id('dropdown')).setLabel('Dropdown Text').setEmoji('🔽').setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId(id('remove')).setLabel('Remove Layer').setEmoji('🗑️').setStyle(ButtonStyle.Danger).setDisabled(draft.embeds.length <= 1),
         ));
@@ -1017,13 +1025,16 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                     label('List title', textInput('title', { value: draft.roleListTitle, max: 256, required: true })),
                     label('Line format', textInput('format', { value: draft.roleListFormat, max: 200, required: true, placeholder: '{emoji} {role}' }),
                         'Use {role} (mention), {name} (plain name), {emoji} (dropdown emoji)'),
+                    label('Show Get All / Remove All buttons', new CheckboxBuilder().setCustomId('allbuttons').setDefault(draft.showAllButtons),
+                        'Buttons that give or remove every role on this panel at once'),
                 ]);
                 if (!submitted) return;
 
                 draft.showRoleList = Boolean(submitted.fields.getCheckbox('show'));
                 draft.roleListTitle = submitted.fields.getTextInputValue('title').trim() || 'Available Roles';
                 draft.roleListFormat = submitted.fields.getTextInputValue('format').trim() || '• {role}';
-                notice = draft.showRoleList ? '✅ Available Roles list is shown.' : '✅ Available Roles list is hidden.';
+                draft.showAllButtons = Boolean(submitted.fields.getCheckbox('allbuttons'));
+                notice = `✅ Available Roles list ${draft.showRoleList ? 'shown' : 'hidden'} · Get All / Remove All buttons ${draft.showAllButtons ? 'shown' : 'hidden'}.`;
                 await submitted.update(view());
                 return;
             }
