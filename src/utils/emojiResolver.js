@@ -52,6 +52,26 @@ const STANDARD = {
 const formatEmoji = (e) => `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>`;
 
 let appEmojiCache = { at: 0, clientId: null, emojis: new Map() };
+const guildEmojiCache = new Map(); // guildId -> { at, emojis }
+
+/**
+ * Many bots turn off the emoji cache to save memory, so guild.emojis.cache can be empty.
+ * Fetch the server's emojis straight from Discord (cached here for 5 minutes).
+ */
+async function fetchGuildEmojis(guild, refresh) {
+    if (!guild) return new Map();
+    const hit = guildEmojiCache.get(guild.id);
+    if (!refresh && hit && Date.now() - hit.at < 5 * 60_000) return hit.emojis;
+    let emojis = guild.emojis?.cache ?? new Map();
+    try {
+        const fetched = await guild.emojis.fetch();
+        if (fetched?.size !== undefined) emojis = fetched;
+    } catch {
+        // keep whatever is cached
+    }
+    guildEmojiCache.set(guild.id, { at: Date.now(), emojis });
+    return emojis;
+}
 
 /**
  * Builds the lookup context once per session. Fetching application emojis is cached for 10 minutes.
@@ -69,7 +89,8 @@ export async function createEmojiContext(client, guild, { refresh = false } = {}
         }
         appEmojiCache = { at: Date.now(), clientId: client.user?.id, emojis };
     }
-    return { client, guild, appEmojis: appEmojiCache.emojis };
+    const guildEmojis = await fetchGuildEmojis(guild, refresh);
+    return { client, guild, appEmojis: appEmojiCache.emojis, guildEmojis };
 }
 
 function usable(e) {
@@ -77,6 +98,8 @@ function usable(e) {
 }
 
 function lookupById(ctx, id) {
+    const fromThisGuild = ctx.guildEmojis?.get?.(id);
+    if (usable(fromThisGuild)) return { emoji: fromThisGuild, external: false };
     const fromGuilds = ctx.client.emojis.cache.get(id);
     if (usable(fromGuilds)) return { emoji: fromGuilds, external: fromGuilds.guild?.id !== ctx.guild?.id };
     const fromApp = ctx.appEmojis.get?.(id);
@@ -91,7 +114,7 @@ function findInPool(pool, name) {
 }
 
 function lookupByName(ctx, name) {
-    const local = findInPool(ctx.guild?.emojis?.cache, name);
+    const local = findInPool(ctx.guildEmojis, name) ?? findInPool(ctx.guild?.emojis?.cache, name);
     if (local) return { emoji: local, external: false, source: 'guild' };
     const standard = STANDARD[name.toLowerCase()];
     if (standard) return { unicode: standard };
@@ -161,7 +184,7 @@ export function resolveEmojis(text, ctx, { customAllowed = true, where = '' } = 
 /** A few emoji names the bot can use, for help text. */
 export function sampleEmojiNames(ctx, limit = 12) {
     const names = [];
-    for (const pool of [ctx.guild?.emojis?.cache, ctx.appEmojis, ctx.client.emojis.cache]) {
+    for (const pool of [ctx.guildEmojis, ctx.guild?.emojis?.cache, ctx.appEmojis, ctx.client.emojis.cache]) {
         for (const e of pool?.values?.() ?? []) {
             if (usable(e) && !names.includes(e.name)) names.push(e.name);
             if (names.length >= limit) return names;
