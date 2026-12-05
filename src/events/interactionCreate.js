@@ -1,4 +1,4 @@
-import { Events, MessageFlags } from 'discord.js';
+import { Events, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { getGuildConfig } from '../services/config/guildConfig.js';
 import {
@@ -20,7 +20,52 @@ import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleTicketPanelSelect, PANEL_SELECT_ID } from '../utils/ticketPanel.js';
+import { getAllReactionRoleMessages } from '../services/reactionRoleService.js';
+
+// ---- Reaction role panels: "Get All Roles" / "Remove All Roles" buttons ----
 const isReactionRoleAllButton = (id) => id === 'rr_all_add' || id === 'rr_all_remove';
+
+async function handleReactionRoleAllButton(interaction, client) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const adding = interaction.customId === 'rr_all_add';
+  const guild = interaction.guild;
+
+  const panels = await getAllReactionRoleMessages(client, guild.id).catch(() => []);
+  const panel = panels?.find(p => p.messageId === interaction.message.id);
+  if (!panel || !Array.isArray(panel.roles) || !panel.roles.length) {
+    return interaction.editReply({ content: '❌ This panel is no longer set up. Ask a staff member to set it up again.' });
+  }
+  if (!guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+    return interaction.editReply({ content: '❌ I need the **Manage Roles** permission to do that.' });
+  }
+
+  const member = await guild.members.fetch(interaction.user.id);
+  const myTop = guild.members.me.roles.highest.position;
+  const roles = panel.roles
+    .map(id => guild.roles.cache.get(id))
+    .filter(r => r && !r.managed && r.id !== guild.id && r.position < myTop);
+  const targets = adding
+    ? roles.filter(r => !member.roles.cache.has(r.id))
+    : roles.filter(r => member.roles.cache.has(r.id));
+
+  if (!targets.length) {
+    return interaction.editReply({ content: adding ? '✅ You already have all the roles from this panel.' : '✅ You don\'t have any roles from this panel.' });
+  }
+
+  try {
+    if (adding) await member.roles.add(targets, 'Reaction roles: Get All Roles');
+    else await member.roles.remove(targets, 'Reaction roles: Remove All Roles');
+  } catch (error) {
+    logger.warn('Reaction role all-button failed:', error.message);
+    return interaction.editReply({ content: '❌ I couldn\'t change your roles. Make sure my role is above these roles in Server Settings → Roles.' });
+  }
+
+  const list = targets.map(r => r.toString()).join(', ');
+  return interaction.editReply({
+    content: adding ? `✅ Gave you **${targets.length}** role(s): ${list}` : `✅ Removed **${targets.length}** role(s): ${list}`,
+    allowedMentions: { parse: [] },
+  });
+}
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -344,7 +389,6 @@ export default {
         } else if (interaction.isButton() && isReactionRoleAllButton(interaction.customId)) {
           // Reaction role panel: Get All Roles / Remove All Roles.
           try {
-            const { handleReactionRoleAllButton } = await import('../utils/reactionRoleButtons.js');
             await handleReactionRoleAllButton(interaction, client);
           } catch (error) {
             await handleInteractionError(interaction, error, withTraceContext({
