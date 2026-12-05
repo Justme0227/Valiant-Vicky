@@ -814,6 +814,8 @@ function label(text, component, description = '') {
 }
 
 async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild, client) {
+    // Answer Discord straight away (it only waits 3 seconds), then load everything.
+    await btn.deferReply({ flags: MessageFlags.Ephemeral });
     const liveMsg = await fetchPanelDiscordMessage(guild, panelData);
     const draft = normaliseDesign(structuredClone(await loadDesign(client, guildId, panelData, liveMsg)));
     const ctx = await createEmojiContext(client, guild);
@@ -899,8 +901,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
         return { embeds: [embed], components: rows };
     };
 
-    const response = await btn.reply({ ...view(), flags: MessageFlags.Ephemeral, withResponse: true });
-    const message = response?.resource?.message ?? (await btn.fetchReply());
+    const message = await btn.editReply(view());
 
     const askModal = async (i, title, labels) => {
         const modalId = id(`m${++modalCount}`);
@@ -1062,8 +1063,9 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
             }
 
             if (action === 'emojihelp') {
+                await i.deferReply({ flags: MessageFlags.Ephemeral });
                 const names = sampleEmojiNames(ctx, 15);
-                await i.reply({
+                await i.editReply({
                     embeds: [infoEmbed('Using emojis', [
                         '**In text and the dropdown you can:**',
                         '• Paste a normal emoji: 🎮',
@@ -1074,30 +1076,29 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                         'Footers can\'t show custom emojis (Discord limit).',
                         names.length ? `\n**Some emojis I can use:** ${names.map(n => `\`:${n}:\``).join(' ')}` : '',
                     ].join('\n'))],
-                    flags: MessageFlags.Ephemeral,
                 });
                 return;
             }
 
             if (action === 'preview') {
+                await i.deferReply({ flags: MessageFlags.Ephemeral });
                 const payload = await buildPanelPayload(guild, panelData, draft, { disabled: true });
-                await i.reply({
+                await i.editReply({
                     content: payload.warnings.length ? `⚠️ ${payload.warnings.slice(0, 5).join('\n⚠️ ')}`.slice(0, 2000) : '👁️ Preview (only you can see this)',
                     embeds: payload.embeds,
                     components: payload.components,
-                    flags: MessageFlags.Ephemeral,
                 });
                 return;
             }
 
             if (action === 'save') {
+                await i.deferUpdate();
                 const payload = await buildPanelPayload(guild, panelData, draft);
                 if (payload.chars > 6000) {
                     notice = `⚠️ All layers together have ${payload.chars} characters; Discord allows 6000. Shorten some text and try again.`;
-                    await i.update(view());
+                    await i.editReply(view());
                     return;
                 }
-                await i.deferUpdate();
 
                 panelData.design = structuredClone(draft);
                 await persistPanel(client, guildId, panelData);
@@ -1133,7 +1134,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
 
     collector.on('end', async (_collected, reason) => {
         if (reason === 'closed') return;
-        await btn.webhook.editMessage(message.id, {
+        await btn.editReply({
             embeds: [infoEmbed('Designer closed', 'Closed after 10 minutes of inactivity. Unsaved changes were discarded.')],
             components: [],
         }).catch(() => {});
