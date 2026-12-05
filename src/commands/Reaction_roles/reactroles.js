@@ -625,15 +625,15 @@ function buildReactionRoleDashboardPayload(panelData, discordMsg, guildId, guild
         .setPlaceholder('Select an action...')
         .addOptions(
             new StringSelectMenuOptionBuilder()
-                .setLabel('Add Role')
-                .setDescription('Add a role to this panel (up to 25 total)')
+                .setLabel('Add Roles')
+                .setDescription('Add one or more roles to this panel (up to 25 total)')
                 .setValue('add_role')
                 .setEmoji('➕'),
             ...(panelData.roles.length > 0
                 ? [
                       new StringSelectMenuOptionBuilder()
-                          .setLabel('Remove Role')
-                          .setDescription('Remove a role from this panel')
+                          .setLabel('Remove Roles')
+                          .setDescription('Remove one or more roles from this panel')
                           .setValue('remove_role')
                           .setEmoji('➖'),
                   ]
@@ -1134,7 +1134,8 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
 async function handleAddRole(selectInteraction, rootInteraction, panelData, guildId, guild, client) {
     await selectInteraction.deferUpdate();
 
-    if (panelData.roles.length >= 25) {
+    const room = 25 - panelData.roles.length;
+    if (room <= 0) {
         await replyUserError(selectInteraction, {
             type: ErrorTypes.VALIDATION,
             message: 'This panel already has the maximum of 25 roles.',
@@ -1144,15 +1145,16 @@ async function handleAddRole(selectInteraction, rootInteraction, panelData, guil
 
     const roleSelect = new RoleSelectMenuBuilder()
         .setCustomId('rr_add_role_pick')
-        .setPlaceholder('Select a role to add...')
-        .setMaxValues(1);
+        .setPlaceholder('Select one or more roles to add...')
+        .setMinValues(1)
+        .setMaxValues(Math.min(room, 25));
 
     await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
-                .setTitle('Add Role')
+                .setTitle('Add Roles')
                 .setDescription(
-                    `**Current roles:** ${panelData.roles.length}/25\n\nSelect a role to add to this panel.`,
+                    `**Current roles:** ${panelData.roles.length}/25\n\nSelect **one or more** roles to add to this panel (up to ${room} more), then click outside the menu.`,
                 )
                 .setColor(getColor('info')),
         ],
@@ -1164,65 +1166,51 @@ async function handleAddRole(selectInteraction, rootInteraction, panelData, guil
         componentType: ComponentType.RoleSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'rr_add_role_pick',
-        time: 60_000,
+        time: 120_000,
         max: 1,
     });
 
     roleCollector.on('collect', async roleInteraction => {
         await roleInteraction.deferUpdate();
-        const role = roleInteraction.roles.first();
 
-        if (panelData.roles.includes(role.id)) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.VALIDATION,
-                message: `${role} is already in this panel.`,
-            });
-            return;
-        }
-        if (role.id === guild.id) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.VALIDATION,
-                message: 'You cannot use @everyone.',
-            });
-            return;
-        }
-        if (role.managed) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.VALIDATION,
-                message: 'Managed/bot roles cannot be used.',
-            });
-            return;
-        }
-        if (hasDangerousPermissions(role)) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.PERMISSION,
-                message: 'That role has sensitive permissions (Administrator, Manage Server, etc.) and cannot be used.',
-            });
-            return;
-        }
-        if (role.position >= guild.members.me.roles.highest.position) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.PERMISSION,
-                message: "That role is above my highest role in the hierarchy. Move my role above it first.",
-            });
-            return;
+        const added = [];
+        const skipped = [];
+        for (const role of roleInteraction.roles.values()) {
+            let reason = null;
+            if (panelData.roles.includes(role.id)) reason = 'already in this panel';
+            else if (role.id === guild.id) reason = '@everyone can\'t be used';
+            else if (role.managed) reason = 'managed/bot role';
+            else if (hasDangerousPermissions(role)) reason = 'has sensitive permissions (Administrator, Manage Server, etc.)';
+            else if (role.position >= guild.members.me.roles.highest.position) reason = 'above my highest role, move my role above it first';
+            else if (panelData.roles.length >= 25) reason = 'panel is full (25 roles)';
+
+            if (reason) {
+                skipped.push(`${role} - ${reason}`);
+                continue;
+            }
+            panelData.roles.push(role.id);
+            added.push(role);
         }
 
-        panelData.roles.push(role.id);
-        const key = getReactionRoleKey(guildId, panelData.messageId);
-        await client.db.set(key, panelData);
+        if (added.length) {
+            const key = getReactionRoleKey(guildId, panelData.messageId);
+            await client.db.set(key, panelData);
+            await rebuildLivePanelMessage(guild, panelData);
+        }
 
-        await rebuildLivePanelMessage(guild, panelData);
+        const lines = [];
+        if (added.length) lines.push(`✅ **Added (${added.length}):** ${added.map(r => r.toString()).join(', ')}`);
+        if (skipped.length) lines.push(`⚠️ **Skipped (${skipped.length}):**\n${skipped.join('\n')}`);
+        if (added.length) lines.push('\nUse **Design Panel** to give them dropdown emojis.');
 
         await roleInteraction.followUp({
-            embeds: [successEmbed('Role Added', `${role} has been added to the panel. Use **Design Panel** to give it a dropdown emoji.`)],
+            embeds: [added.length
+                ? successEmbed('Roles Added', truncateText(lines.join('\n'), 4000))
+                : warningEmbed('No Roles Added', truncateText(lines.join('\n'), 4000))],
             flags: MessageFlags.Ephemeral,
         });
 
-        const channel = guild.channels.cache.get(panelData.channelId);
-        const discordMsg = channel
-            ? await channel.messages.fetch(panelData.messageId).catch(() => null)
-            : null;
+        const discordMsg = await fetchPanelDiscordMessage(guild, panelData);
         await showPanelDashboard(rootInteraction, panelData, discordMsg, guildId, guild, client);
     });
 
@@ -1256,8 +1244,9 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
 
     const removeSelect = new StringSelectMenuBuilder()
         .setCustomId('rr_remove_role_pick')
-        .setPlaceholder('Select a role to remove...')
-        .setMaxValues(1)
+        .setPlaceholder('Select one or more roles to remove...')
+        .setMinValues(1)
+        .setMaxValues(roleOptions.length)
         .addOptions(
             roleOptions.map(r =>
                 new StringSelectMenuOptionBuilder().setLabel(r.label).setValue(r.value).setEmoji('🎭'),
@@ -1267,8 +1256,8 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
     await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
-                .setTitle('Remove Role')
-                .setDescription('Select the role you want to remove from this panel.')
+                .setTitle('Remove Roles')
+                .setDescription('Select **one or more** roles to remove from this panel. Removing every role deletes the panel.')
                 .setColor(getColor('info')),
         ],
         components: [new ActionRowBuilder().addComponents(removeSelect)],
@@ -1285,10 +1274,10 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
 
     removeCollector.on('collect', async removeInteraction => {
         await removeInteraction.deferUpdate();
-        const roleId = removeInteraction.values[0];
-        const role = guild.roles.cache.get(roleId);
+        const removedIds = removeInteraction.values;
+        const removedText = removedIds.map(id => guild.roles.cache.get(id)?.toString() ?? `<@&${id}>`).join(', ');
 
-        panelData.roles = panelData.roles.filter(id => id !== roleId);
+        panelData.roles = panelData.roles.filter(id => !removedIds.includes(id));
 
         if (panelData.roles.length === 0) {
             const channel = guild.channels.cache.get(panelData.channelId);
@@ -1301,8 +1290,8 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
             await removeInteraction.followUp({
                 embeds: [
                     successEmbed(
-                        '✅ Role Removed',
-                        'That was the last role on the panel. The panel has been deleted.',
+                        '✅ Roles Removed',
+                        'No roles were left on the panel, so the panel has been deleted.',
                     ),
                 ],
                 flags: MessageFlags.Ephemeral,
@@ -1338,7 +1327,7 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
                 });
             }
         } else {
-            if (panelData.design?.roleOptions) delete panelData.design.roleOptions[roleId];
+            if (panelData.design?.roleOptions) for (const id of removedIds) delete panelData.design.roleOptions[id];
             const key = getReactionRoleKey(guildId, panelData.messageId);
             await client.db.set(key, panelData);
             await rebuildLivePanelMessage(guild, panelData);
@@ -1346,8 +1335,8 @@ async function handleRemoveRole(selectInteraction, rootInteraction, panelData, p
             await removeInteraction.followUp({
                 embeds: [
                     successEmbed(
-                        '✅ Role Removed',
-                        `${role ? role.toString() :`<@&${roleId}>`} has been removed from the panel.`,
+                        '✅ Roles Removed',
+                        `${removedText} ${removedIds.length === 1 ? 'has' : 'have'} been removed from the panel.`,
                     ),
                 ],
                 flags: MessageFlags.Ephemeral,
