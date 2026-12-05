@@ -46,6 +46,14 @@ const IGNORABLE_CODES = new Set([10062, 40060]);
 
 const sessions = new Map();
 
+// Remembers which client/guild an emoji context belongs to, so a `:name:` that the resolver
+// can't find can still be looked up in the bot's own emoji cache (all servers it is in).
+const ctxOwners = new WeakMap();
+const rememberCtx = (ctx, client, guild) => {
+    if (ctx && typeof ctx === 'object') ctxOwners.set(ctx, { client, guild });
+    return ctx;
+};
+
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
@@ -98,12 +106,30 @@ export function getPanelDesign(config) {
 /** Turns what the user typed (🎫, :name:, <:name:id>) into a component emoji, or explains why not. */
 function parseOptionEmoji(raw, ctx) {
     if (!raw) return { emoji: null };
-    const text = resolveEmojis(raw.trim(), ctx).text.trim();
-    const custom = text.match(/^<(a?):([A-Za-z0-9_~]{2,32}):(\d{17,21})>$/);
+    const typed = raw.trim();
+    const CUSTOM = /^<(a?):([A-Za-z0-9_~]{2,32}):(\d{17,21})>$/;
+
+    // Full custom emoji markup is always usable as typed.
+    const direct = typed.match(CUSTOM);
+    if (direct) return { emoji: { id: direct[3], name: direct[2], animated: direct[1] === 'a' } };
+
+    const text = resolveEmojis(typed, ctx).text.trim();
+    const custom = text.match(CUSTOM);
     if (custom) return { emoji: { id: custom[3], name: custom[2], animated: custom[1] === 'a' } };
     if (!/\s/.test(text) && text.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(text)) {
         return { emoji: { name: text } };
     }
+
+    // Fix: the resolver couldn't find it, so look the name up in every server the bot is in.
+    const named = typed.match(/^:?([A-Za-z0-9_~]{2,32}):?$/);
+    if (named) {
+        const wanted = named[1].toLowerCase();
+        const same = (e) => e?.name?.toLowerCase() === wanted && e.available !== false;
+        const owner = ctxOwners.get(ctx);
+        const found = owner?.guild?.emojis?.cache?.find(same) ?? owner?.client?.emojis?.cache?.find(same);
+        if (found) return { emoji: { id: found.id, name: found.name, animated: !!found.animated } };
+    }
+
     return { emoji: null, warning: `${code(raw, 20)} isn't an emoji the bot can use (paste the emoji, or type :name: for a server emoji)` };
 }
 
@@ -535,7 +561,7 @@ async function handleAction(session, i, action) {
             return publish(session, i);
 
         case 'emojihelp': {
-            session.ctx = await createEmojiContext(i.client, i.guild, { refresh: true });
+            session.ctx = rememberCtx(await createEmojiContext(i.client, i.guild, { refresh: true }), i.client, i.guild);
             const names = sampleEmojiNames(session.ctx, 15);
             const lines = [
                 '**Emojis in the ticket panel**',
@@ -566,7 +592,7 @@ export async function openTicketPanelEditor(interaction, client) {
         design: getPanelDesign(config),
         channelId: config.ticketPanelChannelId || null,
         active: 0,
-        ctx: await createEmojiContext(client, interaction.guild),
+        ctx: rememberCtx(await createEmojiContext(client, interaction.guild), client, interaction.guild),
         status: config.ticketPanel ? null : 'ℹ️ Started from a default design. Your current panel is only replaced when you press **Save & Publish**',
         lastInteraction: interaction,
     };
