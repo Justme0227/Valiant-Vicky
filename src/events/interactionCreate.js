@@ -19,6 +19,7 @@ import { resolveSlashAccessKey } from '../utils/messageAdapter.js';
 import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
+import { handleTicketPanelSelect, PANEL_SELECT_ID } from '../utils/ticketPanel.js';
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -40,7 +41,7 @@ const COMMAND_ERROR_SUBTYPES = {
  * Custom ID prefixes whose buttons, menus and modals are handled by collectors /
  * awaitModalSubmit inside a command. The router must never answer these.
  */
-const INLINE_HANDLED_PREFIXES = ['eb_main:', 'welcome_editor:'];
+const INLINE_HANDLED_PREFIXES = ['eb_main:', 'welcome_editor:', 'tp_edit:'];
 
 function isInlineHandled(customId = '') {
   return INLINE_HANDLED_PREFIXES.some((prefix) => customId.startsWith(prefix));
@@ -327,6 +328,17 @@ export default {
               });
               await interaction.respond([]);
             }
+          }
+        } else if (interaction.isStringSelectMenu() && interaction.customId === PANEL_SELECT_ID) {
+          // Ticket panel dropdown: open a ticket of the chosen type.
+          try {
+            await handleTicketPanelSelect(interaction, client);
+          } catch (error) {
+            await handleInteractionError(interaction, error, withTraceContext({
+              type: 'select_menu',
+              customId: interaction.customId,
+              handler: 'ticket_panel'
+            }, interactionTraceContext));
           }
         } else if (interaction.isMessageComponent() && isInlineHandled(interaction.customId)) {
           // Handled by a collector inside the command (embed builder, welcome editor).
