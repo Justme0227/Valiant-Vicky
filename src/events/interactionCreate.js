@@ -20,6 +20,7 @@ import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleTicketPanelSelect, PANEL_SELECT_ID } from '../utils/ticketPanel.js';
+import { handleReactionRoleAllButton, isReactionRoleAllButton } from '../utils/reactionRoleButtons.js';
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -338,6 +339,17 @@ export default {
               type: 'select_menu',
               customId: interaction.customId,
               handler: 'ticket_panel'
+            }, interactionTraceContext));
+          }
+        } else if (interaction.isButton() && isReactionRoleAllButton(interaction.customId)) {
+          // Reaction role panel: Get All Roles / Remove All Roles.
+          try {
+            await handleReactionRoleAllButton(interaction, client);
+          } catch (error) {
+            await handleInteractionError(interaction, error, withTraceContext({
+              type: 'button',
+              customId: interaction.customId,
+              handler: 'reaction_role_all'
             }, interactionTraceContext));
           }
         } else if (interaction.isMessageComponent() && isInlineHandled(interaction.customId)) {
