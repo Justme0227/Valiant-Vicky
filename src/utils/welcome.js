@@ -1,64 +1,73 @@
-import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
-import { logger } from '../../utils/logger.js';
-import { ErrorTypes, replyUserError } from '../../utils/errorHandler.js';
-import { openWelcomeEditor } from '../../utils/welcomeEditor.js';
+// welcome.js
 
-/**
- * /welcome setup — opens the interactive welcome editor.
- * All options are optional shortcuts that pre-fill the editor's draft;
- * nothing is saved until "Save Changes" is pressed in the editor.
- */
-export default {
-    data: new SlashCommandBuilder()
-        .setName('welcome')
-        .setDescription('Configure the welcome system')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-        .addSubcommand(subcommand =>
-            subcommand
-                .setName('setup')
-                .setDescription('Open the welcome message editor')
-                .addChannelOption(option =>
-                    option.setName('channel')
-                        .setDescription('The channel to send welcome messages to')
-                        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                        .setRequired(false))
-                .addStringOption(option =>
-                    option.setName('message')
-                        .setDescription('Intro text. Variables: {user}, {username}, {displayName}, {server}, {memberCount}')
-                        .setMaxLength(1000)
-                        .setRequired(false))
-                .addAttachmentOption(option =>
-                    option.setName('image')
-                        .setDescription('Banner image for the profile card (you can also upload it in the editor)')
-                        .setRequired(false))
-                .addBooleanOption(option =>
-                    option.setName('ping')
-                        .setDescription('Whether to ping the user in the welcome message')
-                        .setRequired(false))),
+import { logger } from './logger.js';
 
-    async execute(interaction) {
-        if (!interaction.inGuild()) {
-            return interaction.reply({ content: 'This command only works in a server.', flags: MessageFlags.Ephemeral });
-        }
-
-        if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-            return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You need the **Manage Server** permission to use `/welcome`.' });
-        }
-
-        const subcommand = interaction.options.getSubcommand();
-        if (subcommand !== 'setup') return;
-
-        try {
-            await openWelcomeEditor(interaction, {
-                channel: interaction.options.getChannel('channel'),
-                message: interaction.options.getString('message'),
-                attachment: interaction.options.getAttachment('image'),
-                ping: interaction.options.getBoolean('ping'),
-            });
-        } catch (error) {
-            logger.error(`[Welcome] Failed to open editor for guild ${interaction.guildId}:`, error);
-            await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Could not open the welcome editor. Please try again.' });
-        }
-    },
+const DEFAULT_TEMPLATES = {
+    welcome: 'Welcome {user} to {server}!',
+    goodbye: '{user.tag} has left the server.'
 };
 
+function replaceAll(message, token, value) {
+    if (value === undefined || value === null) {
+        return message;
+    }
+    return message.split(token).join(String(value));
+}
+
+export function truncateForEmbedField(value, maxLength = 1024) {
+    const text = String(value ?? '').trim();
+    if (!text) {
+        return '—';
+    }
+    return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+}
+
+export function formatWelcomeMessage(message, data) {
+    
+    if (typeof message !== 'string') return '';
+    if (!message) return '';
+    if (!data || typeof data !== 'object') return message;
+
+    const user = data?.user;
+    const guild = data?.guild;
+
+    if (!user || typeof user !== 'object') {
+        logger.warn('Invalid user object passed to formatWelcomeMessage');
+    }
+    if (!guild || typeof guild !== 'object') {
+        logger.warn('Invalid guild object passed to formatWelcomeMessage');
+    }
+
+    const tokens = {
+        '{user}': user?.toString?.() || 'User',
+        '{user.mention}': user?.toString?.() || 'User',
+        '{user.tag}': user?.tag || 'Unknown#0000',
+        '{user.username}': user?.username || 'Unknown',
+        '{username}': user?.username || 'Unknown',
+        '{user.discriminator}': user?.discriminator || '0000',
+        '{user.id}': user?.id || 'unknown',
+        '{server}': guild?.name || 'Server',
+        '{server.name}': guild?.name || 'Server',
+        '{guild.name}': guild?.name || 'Server',
+        '{guild.id}': guild?.id || 'unknown',
+        '{guild.memberCount}': guild?.memberCount?.toString?.() || '0',
+        '{memberCount}': guild?.memberCount?.toString?.() || '0',
+        '{membercount}': guild?.memberCount?.toString?.() || '0'
+    };
+
+    let result = message;
+    for (const [token, value] of Object.entries(tokens)) {
+        if (value === undefined || value === null) continue;
+        result = replaceAll(result, token, String(value));
+    }
+
+    return result;
+}
+
+export function getDefaultWelcomeMessage() {
+    return DEFAULT_TEMPLATES.welcome;
+}
+
+export function getDefaultGoodbyeMessage() {
+    return DEFAULT_TEMPLATES.goodbye;
+}
