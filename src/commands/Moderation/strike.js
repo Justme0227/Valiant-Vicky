@@ -53,6 +53,7 @@ export default {
         .addSubcommand(s => s
             .setName('levels')
             .setDescription('Show the strike levels, punishments and extra blocked words')),
+    category: 'moderation',
 
     async execute(interaction) {
         const deferred = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
