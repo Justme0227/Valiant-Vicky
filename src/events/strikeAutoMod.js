@@ -1,6 +1,6 @@
-import { Events, PermissionFlagsBits } from 'discord.js';
+import { EmbedBuilder, Events, PermissionFlagsBits } from 'discord.js';
 import { logger } from '../utils/logger.js';
-import { detectOffense, getStrikeSettings, giveStrike } from '../utils/strikeSystem.js';
+import { detectOffense, getStrikeSettings, giveStrike, MAX_STRIKE, STRIKE_LEVELS } from '../utils/strikeSystem.js';
 
 /**
  * Reads every server message and gives strikes for slurs / discrimination / insults.
@@ -40,8 +40,22 @@ export default {
             });
             if (result.skipped) return;
 
+            const level = STRIKE_LEVELS[result.level];
+            const embed = new EmbedBuilder()
+                .setColor(result.level >= 5 ? 0xed4245 : 0xfee75c)
+                .setAuthor({ name: `${author.username} received a strike`, iconURL: author.displayAvatarURL() })
+                .setDescription(`${author} broke the server rules and was given **Strike ${result.level}**.`)
+                .addFields(
+                    { name: 'Reason', value: offense.reason, inline: true },
+                    { name: 'Strike', value: `${result.level} / ${MAX_STRIKE} (${level?.name ?? 'Strike'})`, inline: true },
+                    { name: 'Punishment', value: result.outcome.slice(0, 1024), inline: false },
+                )
+                .setFooter({ text: 'This message deletes itself in 15 seconds' })
+                .setTimestamp();
+
             const notice = await message.channel.send({
-                content: `⚠️ ${author} received **Strike ${result.level}**: ${offense.reason}. Punishment: **${result.outcome}**`,
+                content: `${author}`,
+                embeds: [embed],
                 allowedMentions: { users: [author.id] },
             }).catch(() => null);
             if (notice) setTimeout(() => notice.delete().catch(() => {}), 15_000);
