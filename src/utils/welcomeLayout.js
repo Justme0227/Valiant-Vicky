@@ -144,11 +144,21 @@ export async function loadBannerForConfig(config) {
             logger.warn(`[Welcome] Could not fetch welcome image URL: ${error.message}`);
         }
     }
+    // Saved in the database: survives Railway redeploys/restarts.
+    if (config.welcomeImageData) {
+        try {
+            const buf = Buffer.from(config.welcomeImageData, 'base64');
+            if (buf.length) return buf;
+        } catch (error) {
+            logger.warn(`[Welcome] Stored banner data unreadable: ${error.message}`);
+        }
+    }
+    // Old setups: a file on disk (gets wiped on redeploy unless a volume is mounted).
     if (config.welcomeImageFile) {
         try {
             return await readFile(path.join(WELCOME_IMAGE_DIR, path.basename(config.welcomeImageFile)));
         } catch (error) {
-            logger.warn(`[Welcome] Stored banner ${config.welcomeImageFile} missing: ${error.message}`);
+            logger.warn(`[Welcome] Stored banner ${config.welcomeImageFile} missing (re-upload it with /welcome setup to store it in the database): ${error.message}`);
         }
     }
     return null;
