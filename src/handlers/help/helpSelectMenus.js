@@ -164,6 +164,13 @@ async function createCategoryCommandsMenu(category, client) {
             for (const cmd of commands.values()) {
                 registeredCommands.set(cmd.name, cmd);
             }
+            // Commands are registered per server, so look there too.
+            for (const guild of client.guilds.cache.values()) {
+                const guildCommands = await guild.commands.fetch().catch(() => null);
+                for (const cmd of guildCommands?.values() ?? []) {
+                    if (!registeredCommands.has(cmd.name)) registeredCommands.set(cmd.name, cmd);
+                }
+            }
         }
     } catch (error) {
         logger.error('Error fetching registered commands:', error);
@@ -295,6 +302,13 @@ export async function createAllCommandsMenu(page = 1, client) {
             const commands = await client.application.commands.fetch();
             for (const cmd of commands.values()) {
                 registeredCommands.set(cmd.name, cmd);
+            }
+            // Commands are registered per server, so look there too.
+            for (const guild of client.guilds.cache.values()) {
+                const guildCommands = await guild.commands.fetch().catch(() => null);
+                for (const cmd of guildCommands?.values() ?? []) {
+                    if (!registeredCommands.has(cmd.name)) registeredCommands.set(cmd.name, cmd);
+                }
             }
         }
     } catch (error) {
