@@ -33,6 +33,12 @@ export default {
             .addIntegerOption(o => o.setName('amount').setDescription('How many strikes to remove (leave empty = all)').setMinValue(1).setMaxValue(MAX_STRIKE))
             .addBooleanOption(o => o.setName('unmute').setDescription('Also remove their current mute (default: no)')))
         .addSubcommand(s => s
+            .setName('remove')
+            .setDescription('Remove strikes from a member (same as /strike clear)')
+            .addUserOption(o => o.setName('user').setDescription('Member').setRequired(true))
+            .addIntegerOption(o => o.setName('amount').setDescription('How many strikes to remove (leave empty = all)').setMinValue(1).setMaxValue(MAX_STRIKE))
+            .addBooleanOption(o => o.setName('unmute').setDescription('Also remove their current mute (default: no)')))
+        .addSubcommand(s => s
             .setName('check')
             .setDescription("See a member's strikes and history")
             .addUserOption(o => o.setName('user').setDescription('Member').setRequired(true)))
@@ -81,7 +87,7 @@ export default {
                 return interaction.editReply(`✅ ${user} is now on **Strike ${r.level}** (was ${r.previous}).\n**Punishment:** ${r.outcome}`);
             }
 
-            if (sub === 'clear') {
+            if (sub === 'clear' || sub === 'remove') {
                 const user = interaction.options.getUser('user');
                 const amount = interaction.options.getInteger('amount');
                 const unmute = interaction.options.getBoolean('unmute') ?? false;
