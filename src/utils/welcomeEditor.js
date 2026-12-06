@@ -102,7 +102,7 @@ function oneLine(text, max = 70) {
 function imageSummary(draft) {
     switch (draft.image.state) {
         case 'new': {
-            const size = draft.image.width ? ` • ${draft.image.width}×${draft.image.height}` : '';
+            const size = draft.image.width ? ` · ${draft.image.width}×${draft.image.height}` : '';
             return `🆕 \`${draft.image.name ?? 'upload'}\`${size} *(not saved yet)*`;
         }
         case 'removed':
@@ -137,7 +137,7 @@ function renderEditor(session, { final = null } = {}) {
                 `**Intro text:** ${oneLine(draft.message)}`,
                 `**Section:** ${oneLine(L.sectionHeading)} ${oneLine(L.sectionBody, 50)}`,
                 `**Notice:** ${oneLine(L.notice)}`,
-                `**Profile card:** ${oneLine(L.cardTitle, 30)} • ${oneLine(L.cardSubtitle, 30)} • ${oneLine(L.cardButton, 20)}`,
+                `**Profile card:** ${oneLine(L.cardTitle, 30)} · ${oneLine(L.cardSubtitle, 30)} · ${oneLine(L.cardButton, 20)}`,
             ].join('\n'),
         ),
     );
@@ -306,7 +306,7 @@ export async function openWelcomeEditor(interaction, seed = {}) {
             ping: seed.ping ?? existing?.welcomePing ?? false,
             message: seed.message ?? existing?.welcomeMessage ?? DEFAULT_MESSAGE,
             layout: resolveLayout(existing?.welcomeLayout),
-            hasExistingImage: Boolean(existing?.welcomeImage || existing?.welcomeImageFile),
+            hasExistingImage: Boolean(existing?.welcomeImage || existing?.welcomeImageData || existing?.welcomeImageFile),
             image: { state: 'unchanged' },
             status: null,
         },
@@ -365,7 +365,7 @@ export async function openWelcomeEditor(interaction, seed = {}) {
 
 function markChanged(session, status) {
     session.dirty = true;
-    session.draft.status = `${status} • unsaved changes`;
+    session.draft.status = `${status} · unsaved changes`;
 }
 
 async function handleAction(session, i, action) {
@@ -476,7 +476,7 @@ async function sendPreview(session, i) {
         ping: false,
     });
     const label = new TextDisplayBuilder().setContent(
-        `-# 👁️ Preview with your profile${session.draft.ping ? ' • new members will be pinged' : ''} • not saved`,
+        `-# 👁️ Preview with your profile${session.draft.ping ? ' · new members will be pinged' : ''} · not saved`,
     );
     await i.editReply({ ...payload, components: [label, ...payload.components] });
 }
@@ -522,10 +522,13 @@ async function save(session, i) {
 
     try {
         if (draft.image.state === 'new') {
-            newFile = await saveBannerImage(session.guildId, draft.image.buffer, draft.image.ext);
-            update.welcomeImageFile = newFile;
-            update.welcomeImage = null; // stored file replaces any old URL
+            // The banner is stored in the database so it survives redeploys.
+            update.welcomeImageData = Buffer.from(draft.image.buffer).toString('base64');
+            update.welcomeImageFile = null;
+            update.welcomeImage = null; // stored banner replaces any old URL
+            newFile = null;
         } else if (draft.image.state === 'removed') {
+            update.welcomeImageData = null;
             update.welcomeImageFile = null;
             update.welcomeImage = null;
         }
