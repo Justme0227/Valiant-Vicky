@@ -263,12 +263,58 @@ async function registerGlobalCommands(client, clientId, commands, totalSubcomman
     logger.info('Global commands may take up to an hour to appear in all servers on first deploy');
 }
 
+/**
+ * Registers the commands directly in every server the bot is in.
+ * Server commands update instantly (global ones can lag or get stuck), so new
+ * commands and subcommands show up right after a deploy.
+ */
+async function registerGuildCommands(client, clientId, commands) {
+    if (!clientId) throw new Error('CLIENT_ID is required for slash command registration');
+    validateCommands(commands);
+    const body = prepareCommandsForRegistration(commands);
+
+    const guilds = await client.rest.get('/users/@me/guilds');
+    let ok = 0;
+    for (const guild of guilds) {
+        try {
+            await client.rest.put(`/applications/${clientId}/guilds/${guild.id}/commands`, { body });
+            ok++;
+            logger.info(`Registered ${body.length} commands in server ${guild.name} (${guild.id})`);
+        } catch (error) {
+            logger.error(`Could not register commands in server ${guild.id}:`, error);
+        }
+    }
+    if (!ok && guilds.length) throw new Error('Server command registration failed everywhere');
+
+    // Remove the old global copies so every command doesn't show up twice.
+    await client.rest.put(`/applications/${clientId}/commands`, { body: [] });
+    logger.info(`Server commands registered in ${ok}/${guilds.length} server(s); global commands cleared`);
+
+    // Servers the bot joins later get the commands straight away too.
+    if (!client.__guildCommandHook) {
+        client.__guildCommandHook = true;
+        client.on('guildCreate', async (guild) => {
+            try {
+                await client.rest.put(`/applications/${clientId}/guilds/${guild.id}/commands`, { body });
+                logger.info(`Registered commands in newly joined server ${guild.name} (${guild.id})`);
+            } catch (error) {
+                logger.error(`Could not register commands in new server ${guild.id}:`, error);
+            }
+        });
+    }
+}
+
 export async function registerCommands(client, options = {}) {
     const { clientId = null } = options;
 
     try {
         const { commands, totalSubcommands } = collectCommandPayloads(client);
-        await registerGlobalCommands(client, clientId, commands, totalSubcommands);
+        try {
+            await registerGuildCommands(client, clientId, commands);
+        } catch (guildError) {
+            logger.error('Server command registration failed, falling back to global registration:', guildError);
+            await registerGlobalCommands(client, clientId, commands, totalSubcommands);
+        }
     } catch (error) {
         logger.error('Error registering commands:', error);
         throw error;
