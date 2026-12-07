@@ -43,14 +43,14 @@ export default {
             const level = STRIKE_LEVELS[result.level];
             const embed = new EmbedBuilder()
                 .setColor(result.level >= 5 ? 0xed4245 : 0xfee75c)
-                .setAuthor({ name: `${author.username} received a strike`, iconURL: author.displayAvatarURL() })
-                .setDescription(`${author} broke the server rules and was given **Strike ${result.level}**.`)
+                .setAuthor({ name: `🚨 ${author.username} received a strike`, iconURL: author.displayAvatarURL() })
+                .setDescription(`${author} broke the server rules and was given **Strike ${result.level}**. ⚠️`)
                 .addFields(
-                    { name: 'Reason', value: offense.reason, inline: true },
-                    { name: 'Strike', value: `${result.level} / ${MAX_STRIKE} (${level?.name ?? 'Strike'})`, inline: true },
-                    { name: 'Punishment', value: result.outcome.slice(0, 1024), inline: false },
+                    { name: '📝 Reason', value: offense.reason, inline: true },
+                    { name: '🔢 Strike', value: `${result.level} / ${MAX_STRIKE} (${level?.name ?? 'Strike'})`, inline: true },
+                    { name: '🔨 Punishment', value: result.outcome.slice(0, 1024), inline: false },
                 )
-                .setFooter({ text: 'This message deletes itself in 15 seconds' })
+                .setFooter({ text: '🕐 This message deletes itself in 15 seconds' })
                 .setTimestamp();
 
             const notice = await message.channel.send({

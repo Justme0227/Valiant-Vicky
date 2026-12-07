@@ -274,9 +274,9 @@ export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by
             .setColor(level >= 5 ? 0xed4245 : 0xfee75c)
             .setTitle(`⚠️ You received Strike ${level} in ${guild.name}`)
             .addFields(
-                { name: 'Reason', value: reason.slice(0, 1024) },
-                { name: 'Punishment', value: outcome },
-                { name: 'Your strikes', value: `${level} / ${MAX_STRIKE}` },
+                { name: '📝 Reason', value: reason.slice(0, 1024) },
+                { name: '🔨 Punishment', value: outcome },
+                { name: '🔢 Your strikes', value: `${level} / ${MAX_STRIKE}` },
             )
             .setTimestamp()],
     }).catch(() => {});
@@ -311,12 +311,12 @@ export async function logStrike(guild, { user, previous, level, reason, by, outc
         await channel.send({
             embeds: [new EmbedBuilder()
                 .setColor(level > previous ? (level >= 5 ? 0xed4245 : 0xfee75c) : 0x57f287)
-                .setTitle(title ?? `Strike ${previous} → ${level}`)
+                .setTitle(title ?? `⚠️ Strike ${previous} → ${level}`)
                 .addFields(
-                    { name: 'User', value: `${user} (${user.id})`, inline: true },
-                    { name: 'By', value: String(by).slice(0, 1024), inline: true },
-                    { name: 'Reason', value: String(reason || 'No reason').slice(0, 1024) },
-                    ...(outcome ? [{ name: 'Punishment', value: outcome.slice(0, 1024) }] : []),
+                    { name: '👤 User', value: `${user} (${user.id})`, inline: true },
+                    { name: '🛡️ By', value: String(by).slice(0, 1024), inline: true },
+                    { name: '📝 Reason', value: String(reason || 'No reason').slice(0, 1024) },
+                    ...(outcome ? [{ name: '🔨 Punishment', value: outcome.slice(0, 1024) }] : []),
                 )
                 .setTimestamp()],
             allowedMentions: { parse: [] },

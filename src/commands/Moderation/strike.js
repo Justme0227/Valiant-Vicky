@@ -12,6 +12,13 @@ import {
     logStrike,
 } from '../../utils/strikeSystem.js';
 
+const RED = 0xed4245, YELLOW = 0xfee75c, GREEN = 0x57f287, BLUE = 0x5865f2;
+const note = (title, description, color = GREEN, fields = []) => ({
+    embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
+    allowedMentions: { parse: [] },
+});
+const strikeIcon = (n) => (n >= 5 ? '🔴' : n >= 3 ? '🟠' : n >= 1 ? '🟡' : '🟢');
+
 const levelChoices = Object.entries(STRIKE_LEVELS).map(([n, l]) => ({ name: `Strike ${n}: ${l.punishment}`, value: Number(n) }));
 
 export default {
@@ -76,15 +83,18 @@ export default {
                 const reason = interaction.options.getString('reason') || 'No reason given';
                 const punish = interaction.options.getBoolean('punish') ?? true;
 
-                if (user.bot) return interaction.editReply('❌ You can\'t strike bots.');
-                if (user.id === mod.id) return interaction.editReply('❌ You can\'t strike yourself.');
+                if (user.bot) return interaction.editReply(note('❌ Can\'t do that', '🤖 You can\'t strike bots.', RED));
+                if (user.id === mod.id) return interaction.editReply(note('❌ Can\'t do that', '🙅 You can\'t strike yourself.', RED));
                 const target = await guild.members.fetch(user.id).catch(() => null);
                 if (target && interaction.member.roles.highest.position <= target.roles.highest.position && guild.ownerId !== mod.id) {
-                    return interaction.editReply('❌ You can\'t strike someone with an equal or higher role than you.');
+                    return interaction.editReply(note('❌ Can\'t do that', '👑 You can\'t strike someone with an equal or higher role than you.', RED));
                 }
 
                 const r = await giveStrike({ guild, user, add: amount, reason, by: `${mod.tag} (${mod.id})`, punish });
-                return interaction.editReply(`✅ ${user} is now on **Strike ${r.level}** (was ${r.previous}).\n**Punishment:** ${r.outcome}`);
+                return interaction.editReply(note(`${strikeIcon(r.level)} Strike added`, `⚠️ ${user} is now on **Strike ${r.level}** (was ${r.previous}).`, r.level >= 5 ? RED : YELLOW, [
+                    { name: '📝 Reason', value: reason.slice(0, 1024), inline: true },
+                    { name: '🔨 Punishment', value: String(r.outcome).slice(0, 1024), inline: true },
+                ]));
             }
 
             if (sub === 'clear' || sub === 'remove') {
@@ -94,7 +104,7 @@ export default {
 
                 const data = await getStrikes(client, guild.id, user.id);
                 const previous = data.level;
-                if (!previous) return interaction.editReply(`ℹ️ ${user} has no strikes.`);
+                if (!previous) return interaction.editReply(note('ℹ️ Nothing to remove', `🟢 ${user} has no strikes.`, BLUE));
 
                 data.level = amount ? Math.max(0, previous - amount) : 0;
                 data.lastAt = 0;
@@ -111,7 +121,7 @@ export default {
                 }
 
                 await logStrike(guild, { user, previous, level: data.level, reason: `Cleared ${previous - data.level} strike(s)${extra}`, by: `${mod.tag} (${mod.id})`, title: `Strikes cleared ${previous} → ${data.level}` });
-                return interaction.editReply(`✅ Removed **${previous - data.level}** strike(s) from ${user}. They're now on **Strike ${data.level}**.${extra}`);
+                return interaction.editReply(note('🧹 Strikes removed', `✅ Removed **${previous - data.level}** strike(s) from ${user}.\n${strikeIcon(data.level)} They're now on **Strike ${data.level}**.${extra ? `\n🔊${extra}` : ''}`, GREEN));
             }
 
             if (sub === 'check') {
@@ -122,11 +132,11 @@ export default {
                     .join('\n');
                 const embed = new EmbedBuilder()
                     .setColor(data.level >= 5 ? 0xed4245 : data.level ? 0xfee75c : 0x57f287)
-                    .setTitle(`Strikes for ${user.tag}`)
+                    .setTitle(`📋 Strikes for ${user.tag}`)
                     .setThumbnail(user.displayAvatarURL())
                     .addFields(
-                        { name: 'Current', value: data.level ? `**Strike ${data.level}** / ${MAX_STRIKE} (${STRIKE_LEVELS[data.level].name})` : 'No strikes' },
-                        { name: 'Recent history', value: (history || 'Nothing yet').slice(0, 1024) },
+                        { name: `${strikeIcon(data.level)} Current`, value: data.level ? `**Strike ${data.level}** / ${MAX_STRIKE} (${STRIKE_LEVELS[data.level].name})` : '🟢 No strikes' },
+                        { name: '🕘 Recent history', value: (history || 'Nothing yet').slice(0, 1024) },
                     );
                 return interaction.editReply({ embeds: [embed] });
             }
@@ -138,9 +148,10 @@ export default {
                 if (auto !== null) settings.enabled = auto;
                 if (channel) settings.logChannelId = channel.id;
                 await saveStrikeSettings(client, guild.id, settings);
-                return interaction.editReply(
-                    `✅ Settings saved.\n**Auto-detect:** ${settings.enabled ? 'On' : 'Off'}\n**Log channel:** ${settings.logChannelId ? `<#${settings.logChannelId}>` : 'Not set'}`,
-                );
+                return interaction.editReply(note('⚙️ Settings saved', 'Your strike settings were updated.', GREEN, [
+                    { name: '🤖 Auto-detect', value: settings.enabled ? '✅ On' : '⛔ Off', inline: true },
+                    { name: '📣 Log channel', value: settings.logChannelId ? `<#${settings.logChannelId}>` : 'Not set', inline: true },
+                ]));
             }
 
             if (sub === 'word-add' || sub === 'word-remove') {
@@ -151,39 +162,39 @@ export default {
                     const level = interaction.options.getInteger('level');
                     settings.words.push({ word, level });
                     await saveStrikeSettings(client, guild.id, settings);
-                    return interaction.editReply(`✅ Blocked ||${word}||. It gives at least **Strike ${level}**.`);
+                    return interaction.editReply(note('🚫 Word blocked', `Blocked ||${word}||.\n${strikeIcon(level)} It gives at least **Strike ${level}**.`, GREEN));
                 }
                 await saveStrikeSettings(client, guild.id, settings);
-                return interaction.editReply(`✅ ||${word}|| is no longer blocked (if it was one you added).`);
+                return interaction.editReply(note('✅ Word unblocked', `||${word}|| is no longer blocked (if it was one you added).`, GREEN));
             }
 
             if (sub === 'levels') {
                 const settings = await getStrikeSettings(client, guild.id);
                 const levels = Object.entries(STRIKE_LEVELS).map(([n, l]) => `${Number(n) >= 5 ? '🔴' : '🟡'} **Strike ${n}**: ${l.name} → ${l.punishment}`).join('\n');
                 const auto = [
-                    '• N-word (any spelling) → at least **Strike 6**',
-                    '• Hate speech / discriminatory remarks → at least **Strike 4**',
-                    '• Telling someone to kill themselves → at least **Strike 4**',
-                    '• Insulting / offending someone → at least **Strike 2**',
-                    '• Any other slur → **+1 strike**',
-                    '• Banned swears (e.g. motherf***er) → **+1 strike**. Normal swearing is allowed.',
+                    '• 🤬 N-word (any spelling) → at least **Strike 6**',
+                    '• 🚷 Hate speech / discriminatory remarks → at least **Strike 4**',
+                    '• 💔 Telling someone to kill themselves → at least **Strike 4**',
+                    '• 😡 Insulting / offending someone → at least **Strike 2**',
+                    '• 🗯️ Any other slur → **+1 strike**',
+                    '• 🙊 Banned swears (b****, c***, motherf***er) → **+1 strike**. Normal swearing is allowed.',
                     '',
-                    'Every offense adds at least +1 strike. Admins are never auto-struck.',
+                    '➕ Every offense adds at least +1 strike. 👑 Admins are never auto-struck.',
                 ].join('\n');
                 const words = settings.words.length ? settings.words.map(w => `||${w.word}|| → Strike ${w.level}`).join('\n') : 'None';
                 const embed = new EmbedBuilder()
                     .setColor(0x5865f2)
-                    .setTitle('Strike system')
+                    .setTitle('🛡️ Strike system')
                     .addFields(
-                        { name: 'Levels', value: levels },
-                        { name: `Auto-detect (${settings.enabled ? 'On' : 'Off'})`, value: auto },
-                        { name: 'Extra blocked words', value: words.slice(0, 1024) },
+                        { name: '📊 Levels', value: levels },
+                        { name: `🤖 Auto-detect (${settings.enabled ? 'On' : 'Off'})`, value: auto },
+                        { name: '🚫 Extra blocked words', value: words.slice(0, 1024) },
                     );
                 return interaction.editReply({ embeds: [embed] });
             }
         } catch (error) {
             logger.error('[Strikes] Command failed:', error);
-            return interaction.editReply(`❌ Something went wrong: ${error.message}`.slice(0, 2000)).catch(() => {});
+            return interaction.editReply(note('❌ Something went wrong', String(error.message).slice(0, 1500), RED)).catch(() => {});
         }
     },
 };
