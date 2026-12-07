@@ -72,7 +72,7 @@ export default {
                 { name: '🤖 Bots', value: 'Only the server owner can add bots. Any other bot is kicked.' },
                 { name: '🔨 Limits', value: `Admins may ban **${ACTION_LIMIT}** and kick **${ACTION_LIMIT}** members per ${WINDOW_HOURS}h. The next one gets them kicked (and a ban is undone).` },
                 { name: '✅ Whitelist', value: settings.whitelist.length ? settings.whitelist.map((id) => `<@${id}>`).join(', ') : 'Nobody' },
-                { name: '📣 Alerts', value: settings.logChannelId ? `<#${settings.logChannelId}>` : 'No channel set (the owner gets a DM)' },
+                { name: '📣 Alerts', value: settings.logChannelId ? `<#${settings.logChannelId}>` : 'No channel set (you still get a DM)' },
             ]));
         } catch (error) {
             logger.error('[AntiNuke] command failed:', error);

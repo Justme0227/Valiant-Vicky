@@ -39,9 +39,11 @@ async function notify(guild, embed) {
             ? (guild.channels.cache.get(settings.logChannelId) ?? await guild.channels.fetch(settings.logChannelId).catch(() => null))
             : null;
         if (channel?.isTextBased()) {
-            await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-            return;
+            await channel.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch((error) => {
+                logger.warn(`[AntiNuke] Could not post in the log channel: ${error.message}`);
+            });
         }
+        // The owner always gets a DM too
         const owner = await guild.fetchOwner().catch(() => null);
         await owner?.send({ embeds: [embed] }).catch(() => {});
     } catch (error) {
