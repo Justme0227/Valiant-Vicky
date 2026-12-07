@@ -73,13 +73,14 @@ export default {
                 const board = await getLeaderboard(client, guildId);
                 const top = board.slice(0, 10);
                 const rank = board.findIndex((r) => r.userId === interaction.user.id) + 1;
+                const myCoins = board.find((r) => r.userId === interaction.user.id)?.coins ?? (await getUser(client, guildId, interaction.user.id)).coins;
                 const lines = top.map((r, i) => `${MEDALS[i] ?? `**#${i + 1}**`} <@${r.userId}> ${COIN} **${fmt(r.coins)}**`);
 
                 const embed = coinEmbed({
                     title: `${COIN} Coin Leaderboard`,
                     description: lines.length ? lines.join('\n') : 'Nobody has coins yet. Play `/trivia`, `/memory` or `/coinflip`!',
                     color: COLORS.info,
-                }).setFooter({ text: rank ? `Your rank: #${rank}` : 'Play a game to get ranked!' });
+                }).setFooter({ text: `${rank ? `Your rank: #${rank}` : 'Not ranked yet'} • Balance: ${fmt(myCoins)} coins` });
                 return interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
             }
 

@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { logger } from '../../utils/logger.js';
-import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, startGame, updateUser } from '../../utils/coins.js';
+import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, getUser, startGame, updateUser } from '../../utils/coins.js';
 
 // ---- Settings (edit these) ----
 const MAX_MISTAKES = 6;      // this many wrong matches and you lose
@@ -50,6 +50,7 @@ export default {
             let busy = false;
             let over = false;
             let summary = '';
+            let shownBalance = (await getUser(client, guildId, userId)).coins;
 
             const reward = () => Math.max(REWARD_MIN, REWARD_BASE - mistakes * REWARD_PENALTY);
             const hearts = () => '❤️'.repeat(MAX_MISTAKES - mistakes) + '🖤'.repeat(mistakes);
@@ -81,7 +82,7 @@ export default {
                 return rows;
             };
 
-            const embed = (color = COLORS.neutral, balance = null) => coinEmbed({
+            const embed = (color = COLORS.neutral, balance = shownBalance) => coinEmbed({
                 title: '🧠 Memory Game',
                 description: summary || 'Flip two tiles and find the matching pairs!',
                 color,
@@ -91,7 +92,7 @@ export default {
                     { name: '💖 Lives', value: hearts(), inline: true },
                     { name: '🏆 Win', value: `${COIN} up to **${fmt(REWARD_BASE)}**`, inline: true },
                 ],
-            }).setFooter({ text: balance !== null ? `Balance: ${fmt(balance)} coins` : `${MAX_MISTAKES} mistakes and you lose. No coins if you lose.` });
+            });
 
             startGame(userId);
             started = true;
@@ -113,7 +114,8 @@ export default {
                 summary = won
                     ? `🎉🧠 **You matched every pair!** You earned ${COIN} **${fmt(reward())}** coins${mistakes ? ` (${mistakes} mistake${mistakes === 1 ? '' : 's'})` : ' with no mistakes'}!`
                     : `💀 **Game over!** Too many mistakes. No coins this time 😢`;
-                await i.update({ embeds: [embed(won ? COLORS.win : COLORS.lose, result.data.coins)], components: view(!won) });
+                shownBalance = result.data.coins;
+                await i.update({ embeds: [embed(won ? COLORS.win : COLORS.lose)], components: view(!won) });
                 collector.stop('finished');
             };
 
@@ -131,7 +133,8 @@ export default {
                         summary = '🏳️ **You gave up.** No coins this time.';
                         over = true;
                         const result = await updateUser(client, guildId, userId, (d) => { d.stats.memoryLosses++; });
-                        await i.update({ embeds: [embed(COLORS.lose, result.data.coins)], components: view(true) });
+                        shownBalance = result.data.coins;
+                        await i.update({ embeds: [embed(COLORS.lose)], components: view(true) });
                         collector.stop('finished');
                         return;
                     }

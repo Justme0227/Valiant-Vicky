@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { logger } from '../../utils/logger.js';
-import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, startGame, updateUser } from '../../utils/coins.js';
+import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, getUser, startGame, updateUser } from '../../utils/coins.js';
 import { DIFFICULTIES, pickQuestion } from '../../utils/triviaQuestions.js';
 
 const ANSWER_SECONDS = 30;
@@ -39,12 +39,13 @@ export default {
                 }),
             );
 
+            const startBalance = (await getUser(client, guildId, userId)).coins;
             const question = coinEmbed({
                 title: `🧠 Trivia ${q.emoji} ${q.label}`,
                 description: `**${q.question}**`,
                 color: q.color,
                 fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }],
-            }).setFooter({ text: `${interaction.user.username}, you have ${ANSWER_SECONDS} seconds` });
+            }).setFooter({ text: `Balance: ${fmt(startBalance)} coins • ${ANSWER_SECONDS}s to answer` });
 
             startGame(userId);
             started = true;
@@ -99,6 +100,7 @@ export default {
                         title: '⏰ Time\'s up!',
                         description: `**${q.question}**\n\nThe answer was **${correctText}**.`,
                         color: COLORS.lose,
+                        balance: startBalance,
                     })],
                     components: [buildRow(null, true)],
                 }).catch(() => {});
