@@ -4,6 +4,7 @@ import {
     ButtonStyle,
     EmbedBuilder,
     MessageFlags,
+    PermissionFlagsBits,
     SlashCommandBuilder,
     StringSelectMenuBuilder,
 } from 'discord.js';
@@ -60,6 +61,9 @@ const CATEGORY_INFO = {
     Search: { name: 'Search', icon: '🔍' },
 };
 
+// Categories that only Administrators can see in /help (hidden for everyone else).
+const ADMIN_ONLY_CATEGORIES = new Set(['Utility', 'Community', 'Ticket', 'Tools', 'Verification']);
+
 // Shown first, in this order. The rest follow alphabetically.
 const CATEGORY_ORDER = ['Core', 'Economy', 'Fun', 'Leveling', 'Utility'];
 
@@ -88,6 +92,7 @@ function collectCommands(client, interaction) {
         }
 
         const key = command.category || 'Other';
+        if (ADMIN_ONLY_CATEGORIES.has(key) && !interaction?.memberPermissions?.has(PermissionFlagsBits.Administrator)) continue;
         if (!groups.has(key)) groups.set(key, []);
 
         const subs = [];
