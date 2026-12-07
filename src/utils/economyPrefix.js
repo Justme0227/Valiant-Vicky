@@ -131,6 +131,7 @@ export async function handleEconomyPrefix(message, client) {
     try {
         const content = message.content;
         if (!content.startsWith(ECONOMY_PREFIX)) return false;
+        logger.info(`[Coins] ? message received: ${content.slice(0, 40)}`);
         const words = content.slice(ECONOMY_PREFIX.length).trim().split(/\s+/).filter(Boolean);
         if (!words.length) return false;
 
