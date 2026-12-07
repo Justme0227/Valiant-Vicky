@@ -87,11 +87,11 @@ export default {
                 color,
                 balance,
                 fields: [
-                    { name: 'Pairs found', value: `${matched.size / 2} / ${PAIRS}`, inline: true },
-                    { name: 'Lives', value: hearts(), inline: true },
-                    { name: 'Win', value: `${COIN} up to **${fmt(REWARD_BASE)}**`, inline: true },
+                    { name: '🧩 Pairs found', value: `${matched.size / 2} / ${PAIRS}`, inline: true },
+                    { name: '💖 Lives', value: hearts(), inline: true },
+                    { name: '🏆 Win', value: `${COIN} up to **${fmt(REWARD_BASE)}**`, inline: true },
                 ],
-            }).setFooter({ text: balance !== null ? `Balance: ${fmt(balance)}` : `${MAX_MISTAKES} mistakes and you lose. No coins if you lose.` });
+            }).setFooter({ text: balance !== null ? `Balance: ${fmt(balance)} coins` : `${MAX_MISTAKES} mistakes and you lose. No coins if you lose.` });
 
             startGame(userId);
             started = true;
@@ -111,8 +111,8 @@ export default {
                     if (won) { d.coins += reward(); d.stats.memoryWins++; } else d.stats.memoryLosses++;
                 });
                 summary = won
-                    ? `🎉 **You matched every pair!** You earned ${COIN} **${fmt(reward())}** coins${mistakes ? ` (${mistakes} mistake${mistakes === 1 ? '' : 's'})` : ' with no mistakes'}!`
-                    : `💀 **Game over!** No coins this time.`;
+                    ? `🎉🧠 **You matched every pair!** You earned ${COIN} **${fmt(reward())}** coins${mistakes ? ` (${mistakes} mistake${mistakes === 1 ? '' : 's'})` : ' with no mistakes'}!`
+                    : `💀 **Game over!** Too many mistakes. No coins this time 😢`;
                 await i.update({ embeds: [embed(won ? COLORS.win : COLORS.lose, result.data.coins)], components: view(!won) });
                 collector.stop('finished');
             };
@@ -183,7 +183,7 @@ export default {
                 endGame(userId);
                 if (reason === 'finished') return;
                 over = true;
-                summary = '⏰ **Game ended** because nobody clicked for a while. No coins.';
+                summary = '⏰💤 **Game ended** because nobody clicked for a while. No coins.';
                 await updateUser(client, guildId, userId, (d) => { d.stats.memoryLosses++; }).catch(() => {});
                 await interaction.editReply({ embeds: [embed(COLORS.lose)], components: view(true) }).catch(() => {});
             });
