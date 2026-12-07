@@ -1,5 +1,7 @@
 import {
     ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
     EmbedBuilder,
     MessageFlags,
     SlashCommandBuilder,
@@ -10,6 +12,29 @@ import { logger } from '../../utils/logger.js';
 const IDLE_MS = 5 * 60_000;
 const COLOR = 0x5865f2;
 const OVERVIEW = 'overview';
+
+// Commands used outside this channel get a hidden "go to <channel>" notice instead.
+const HELP_CHANNEL_ID = '1579354750313431131';
+
+// An emoji for each command. Anything not listed uses its category's icon.
+const COMMAND_EMOJI = {
+    commands: '🎛️', configwizard: '🧙', help: '📖', ping: '🏓', stats: '📊', support: '💬', uptime: '⏱️',
+    coinflip: '🎲', coins: '🪙', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
+    count: '🔢', fight: '⚔️', roll: '🎰',
+    gcreate: '🎁', gdelete: '🗑️', gend: '🏁', greroll: '🔄',
+    jointocreate: '🔊',
+    leaderboard: '🏆', level: '⭐', leveladd: '➕', levelremove: '➖', levelset: '🎚️', rank: '🥇',
+    logging: '📝', reactroles: '🎭', serverstats: '📈',
+    claim: '🙋', close: '🔒', priority: '🚩', ticket: '🎫',
+    baseconvert: '🔁', calculate: '🧮', countdown: '⏳', embedbuilder: '🧱', generatepassword: '🔑', hexcolor: '🎨',
+    poll: '📊', randomuser: '🎯', shorten: '🔗', time: '🕒', unixtime: '🕰️',
+    avatar: '🖼️', firstmsg: '💌', report: '🚨', serverinfo: 'ℹ️', todo: '✅', userinfo: '👤', weather: '🌦️', wipedata: '🧹',
+    autoverify: '🤖', verification: '🛡️', verify: '✅',
+    autorole: '🏷️', goodbye: '👋', greet: '🎉', welcome: '👋',
+    ban: '🔨', cases: '📂', dm: '✉️', kick: '👢', lock: '🔐', massban: '🔨', masskick: '👢', purge: '🧽', say: '💬',
+    strike: '⚠️', timeout: '⏳', unban: '🕊️', unlock: '🔓', untimeout: '🔊', usernotes: '🗒️', warn: '⚠️', warnings: '📋',
+    'app-admin': '📬', apply: '📝',
+};
 
 // Pretty names + icons for the command folders. Anything not listed still shows up.
 const CATEGORY_INFO = {
@@ -37,6 +62,8 @@ const CATEGORY_INFO = {
 
 // Shown first, in this order. The rest follow alphabetically.
 const CATEGORY_ORDER = ['Core', 'Economy', 'Fun', 'Leveling', 'Utility'];
+
+const emojiFor = (name, key) => COMMAND_EMOJI[name.toLowerCase()] ?? categoryInfo(key).icon;
 
 function categoryInfo(key) {
     if (CATEGORY_INFO[key]) return CATEGORY_INFO[key];
@@ -91,8 +118,9 @@ function overviewEmbed(guild, groups, total) {
         .setColor(COLOR)
         .setTitle(`📖 ${guild?.name ?? 'Server'} — Commands`)
         .setDescription([
-            'Pick a category in the menu below to see what every command does.',
+            '📂 Pick a category in the menu below to see what every command does.',
             '🔒 Staff commands are hidden unless you have the permission for them.',
+            '🙈 Only you can see this menu — press **🌍 Make public** to share it with the channel.',
             '',
             '🪙 **Coins & Games** also work with a short `?` prefix: `?bal` · `?cf 100 t` · `?lb` · `?trivia` · `?memory`. Type `?eco` for the full list.',
         ].join('\n'))
@@ -103,7 +131,7 @@ function overviewEmbed(guild, groups, total) {
         const { name, icon } = categoryInfo(key);
         embed.addFields({
             name: `${icon} ${name} (${list.length})`,
-            value: clip(list.map((c) => `\`/${c.name}\``).join(' · '), 1024),
+            value: clip(list.map((c) => `${emojiFor(c.name, key)} \`/${c.name}\``).join('  ·  '), 1024),
         });
     }
     return embed;
@@ -113,7 +141,7 @@ function categoryEmbed(guild, key, list) {
     const { name, icon } = categoryInfo(key);
     const lines = [];
     for (const command of list) {
-        lines.push(`**\`/${command.name}\`** — ${command.description}`);
+        lines.push(`${emojiFor(command.name, key)} **\`/${command.name}\`** — ${command.description}`);
         for (const sub of command.subs.slice(0, 12)) lines.push(`> ↳ \`/${sub.name}\` — ${sub.description}`);
         if (command.subs.length > 12) lines.push(`> ↳ …and ${command.subs.length - 12} more`);
     }
@@ -180,42 +208,77 @@ export default {
     async execute(interaction, _guildConfig, clientArg) {
         const client = clientArg ?? interaction.client;
         try {
+            // Anywhere except the help channel: a hidden notice pointing to it
+            if (interaction.channelId !== HELP_CHANNEL_ID && interaction.channel?.id !== HELP_CHANNEL_ID) {
+                const notice = new EmbedBuilder()
+                    .setColor(COLOR)
+                    .setTitle('📖 Help lives in another channel')
+                    .setDescription(`🧭 This command goes to <#${HELP_CHANNEL_ID}>.\nHead over there and run \`/help\` to see every command!`)
+                    .setTimestamp();
+                return await interaction.reply({ embeds: [notice], flags: MessageFlags.Ephemeral });
+            }
+
             const groups = collectCommands(client, interaction);
             const total = groups.reduce((n, [, list]) => n + list.length, 0);
             const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+            const viewerId = interaction.user.id;
+            const isPrefix = Boolean(interaction.isPrefix);
 
+            const currentEmbed = (choice) => {
+                const list = groups.find(([key]) => key === choice)?.[1];
+                return choice === OVERVIEW || !list
+                    ? overviewEmbed(interaction.guild, groups, total)
+                    : categoryEmbed(interaction.guild, choice, list);
+            };
+            const publicRow = () => new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId(`help-${sid}-public`).setLabel('Make public').setEmoji('🌍').setStyle(ButtonStyle.Success),
+            );
+
+            let selected = OVERVIEW;
             const response = await interaction.reply({
-                embeds: [overviewEmbed(interaction.guild, groups, total)],
-                components: [menuRow(sid, groups)],
+                embeds: [currentEmbed(OVERVIEW)],
+                components: isPrefix ? [menuRow(sid, groups)] : [menuRow(sid, groups), publicRow()],
+                flags: MessageFlags.Ephemeral,
                 withResponse: true,
             });
             const message = response?.resource?.message ?? (await interaction.fetchReply());
 
-            const collector = message.createMessageComponentCollector({
-                filter: (i) => i.customId === `help-${sid}-menu`,
-                idle: IDLE_MS,
-            });
+            // Wires the menu to a message (the private one first, the public copy later)
+            const attach = (target, id, onEnd) => {
+                const collector = target.createMessageComponentCollector({
+                    filter: (i) => i.customId.startsWith(`help-${sid}-`),
+                    idle: IDLE_MS,
+                });
+                collector.on('collect', async (i) => {
+                    if (i.user.id !== viewerId) {
+                        return i.reply({ content: '📖 This menu isn\'t yours. Run `/help` to open your own!', flags: MessageFlags.Ephemeral }).catch(() => {});
+                    }
+                    try {
+                        if (i.customId === `help-${sid}-public`) {
+                            await i.deferUpdate();
+                            const copy = await interaction.channel.send({
+                                embeds: [currentEmbed(selected)],
+                                components: [menuRow(sid, groups, selected)],
+                                allowedMentions: { parse: [] },
+                            });
+                            collector.stop('public');
+                            attach(copy, `${id}-pub`, () => copy.edit({ components: [] }).catch(() => {}));
+                            await i.editReply({ content: '🌍 Posted publicly in the channel!', embeds: [], components: [] });
+                            return;
+                        }
+                        selected = i.values[0];
+                        const rows = [menuRow(sid, groups, selected)];
+                        if (id === 'private' && !isPrefix) rows.push(publicRow());
+                        await i.update({ embeds: [currentEmbed(selected)], components: rows });
+                    } catch (error) {
+                        if (error?.code === 10062 || error?.code === 40060) return;
+                        logger.error('[Help] menu failed:', error);
+                    }
+                });
+                collector.on('end', (_c, reason) => { if (reason !== 'public') onEnd(); });
+            };
 
-            collector.on('collect', async (i) => {
-                if (i.user.id !== interaction.user.id) {
-                    return i.reply({ content: '📖 This menu isn\'t yours. Type `/help` to open your own!', flags: MessageFlags.Ephemeral }).catch(() => {});
-                }
-                try {
-                    const choice = i.values[0];
-                    const list = groups.find(([key]) => key === choice)?.[1];
-                    const embed = choice === OVERVIEW || !list
-                        ? overviewEmbed(interaction.guild, groups, total)
-                        : categoryEmbed(interaction.guild, choice, list);
-                    await i.update({ embeds: [embed], components: [menuRow(sid, groups, list ? choice : OVERVIEW)] });
-                } catch (error) {
-                    if (error?.code === 10062 || error?.code === 40060) return;
-                    logger.error('[Help] menu failed:', error);
-                }
-            });
-
-            collector.on('end', () => {
-                interaction.editReply({ components: [] }).catch(() => {});
-            });
+            attach(message, 'private', () => { interaction.editReply({ components: [] }).catch(() => {}); });
         } catch (error) {
             logger.error('[Help] /help failed:', error);
             const payload = { content: '❌ Something went wrong. Please try again.', flags: MessageFlags.Ephemeral };

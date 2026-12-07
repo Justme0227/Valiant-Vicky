@@ -101,6 +101,8 @@ function makeInteraction(message, options) {
         memberPermissions: message.member?.permissions ?? null,
         replied: false,
         deferred: false,
+        isPrefix: true,
+        channelId: message.channel.id,
         options: {
             getSubcommand: () => options.sub ?? null,
             getString: (n) => (options[n] ?? null) === null ? null : String(options[n]),
