@@ -55,10 +55,10 @@ export default {
             });
             if (result.tooMuch) return interaction.reply(ephemeral(`❌ You only have ${COIN} **${fmt(result.data.coins)}** coins.`));
 
-            const title = `${COIN} ${landed === 'heads' ? 'Heads' : 'Tails'}`;
+            const title = `${COIN} ${landed === 'heads' ? '👑 Heads' : '🦅 Tails'}`;
             const embed = coinEmbed({
                 title,
-                description: `You called **${side}**, it landed **${landed}**.\n\n${won ? `You win ${COIN} **${fmt(bet)}** coins!` : `You lose ${COIN} **${fmt(bet)}** coins.`}`,
+                description: `You called **${side}**, it landed **${landed}**.\n\n${won ? `🎉 You win ${COIN} **${fmt(bet)}** coins!` : `💸 You lose ${COIN} **${fmt(bet)}** coins.`}`,
                 color: won ? COLORS.win : COLORS.lose,
                 balance: result.data.coins,
             });
