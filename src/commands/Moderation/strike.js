@@ -17,6 +17,13 @@ const note = (title, description, color = GREEN, fields = []) => ({
     embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
     allowedMentions: { parse: [] },
 });
+const VANISH_MS = 20_000;
+/** Shows the embed, then removes it after 20 seconds. */
+async function replyThenVanish(interaction, payload) {
+    const result = await interaction.editReply(payload);
+    setTimeout(() => interaction.deleteReply().catch(() => {}), VANISH_MS);
+    return result;
+}
 const strikeIcon = (n) => (n >= 5 ? '🔴' : n >= 3 ? '🟠' : n >= 1 ? '🟡' : '🟢');
 
 const levelChoices = Object.entries(STRIKE_LEVELS).map(([n, l]) => ({ name: `Strike ${n}: ${l.punishment}`, value: Number(n) }));
@@ -91,7 +98,7 @@ export default {
                 }
 
                 const r = await giveStrike({ guild, user, add: amount, reason, by: `${mod.tag} (${mod.id})`, punish });
-                return interaction.editReply(note(`${strikeIcon(r.level)} Strike added`, `⚠️ ${user} is now on **Strike ${r.level}** (was ${r.previous}).`, r.level >= 5 ? RED : YELLOW, [
+                return replyThenVanish(interaction, note(`${strikeIcon(r.level)} Strike added`, `⚠️ ${user} is now on **Strike ${r.level}** (was ${r.previous}).`, r.level >= 5 ? RED : YELLOW, [
                     { name: '📝 Reason', value: reason.slice(0, 1024), inline: true },
                     { name: '🔨 Punishment', value: String(r.outcome).slice(0, 1024), inline: true },
                 ]));
@@ -121,7 +128,7 @@ export default {
                 }
 
                 await logStrike(guild, { user, previous, level: data.level, reason: `Cleared ${previous - data.level} strike(s)${extra}`, by: `${mod.tag} (${mod.id})`, title: `Strikes cleared ${previous} → ${data.level}` });
-                return interaction.editReply(note('🧹 Strikes removed', `✅ Removed **${previous - data.level}** strike(s) from ${user}.\n${strikeIcon(data.level)} They're now on **Strike ${data.level}**.${extra ? `\n🔊${extra}` : ''}`, GREEN));
+                return replyThenVanish(interaction, note('🧹 Strikes removed', `✅ Removed **${previous - data.level}** strike(s) from ${user}.\n${strikeIcon(data.level)} They're now on **Strike ${data.level}**.${extra ? `\n🔊${extra}` : ''}`, GREEN));
             }
 
             if (sub === 'check') {
