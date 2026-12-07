@@ -35,7 +35,7 @@ export default {
                     let style = ButtonStyle.Secondary;
                     if (disabled && opt.correct) style = ButtonStyle.Success;
                     else if (disabled && picked === i) style = ButtonStyle.Danger;
-                    return new ButtonBuilder().setCustomId(id(i)).setLabel(opt.text.slice(0, 80)).setStyle(style).setDisabled(disabled);
+                    return new ButtonBuilder().setCustomId(id(i)).setLabel(opt.text.slice(0, 80)).setEmoji(['🅰️', '🅱️', '🇨', '🇩'][i]).setStyle(style).setDisabled(disabled);
                 }),
             );
 
@@ -43,7 +43,7 @@ export default {
                 title: `🧠 Trivia ${q.emoji} ${q.label}`,
                 description: `**${q.question}**`,
                 color: q.color,
-                fields: [{ name: 'Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }],
+                fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }],
             }).setFooter({ text: `${interaction.user.username}, you have ${ANSWER_SECONDS} seconds` });
 
             startGame(userId);
@@ -73,13 +73,13 @@ export default {
                         if (right) { d.coins += q.reward; d.stats.triviaCorrect++; } else d.stats.triviaWrong++;
                     });
                     const done = coinEmbed({
-                        title: right ? '✅ Correct!' : '❌ Wrong!',
+                        title: right ? '✅🎉 Correct!' : '❌😢 Wrong!',
                         description: `**${q.question}**\n\n${right
-                            ? `You earned ${COIN} **${fmt(q.reward)}** coins!`
-                            : `The answer was **${correctText}**. No coins this time.`}`,
+                            ? `💰 You earned ${COIN} **${fmt(q.reward)}** coins!`
+                            : `💡 The answer was **${correctText}**. No coins this time.`}`,
                         color: right ? COLORS.win : COLORS.lose,
                         balance: result.data.coins,
-                        fields: [{ name: 'Difficulty', value: `${q.emoji} ${q.label}`, inline: true }],
+                        fields: [{ name: '📊 Difficulty', value: `${q.emoji} ${q.label}`, inline: true }],
                     });
                     await i.update({ embeds: [done], components: [buildRow(picked, true)] });
                 } catch (error) {
