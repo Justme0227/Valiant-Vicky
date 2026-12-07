@@ -1,9 +1,10 @@
 import { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { logger } from '../../utils/logger.js';
 import { ACTION_LIMIT, WINDOW_HOURS, getAntiNuke, saveAntiNuke } from '../../utils/antiNuke.js';
+import { RichEmbed } from '../../utils/richEmbed.js';
 
 const note = (title, description, color = 0x57f287, fields = []) => ({
-    embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
+    embeds: [new RichEmbed().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
     allowedMentions: { parse: [] },
 });
 

@@ -9,6 +9,7 @@ import {
     StringSelectMenuBuilder,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
+import { RichEmbed } from '../../utils/richEmbed.js';
 
 const IDLE_MS = 5 * 60_000;
 const COLOR = 0x5865f2;
@@ -119,7 +120,7 @@ function collectCommands(client, interaction) {
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 function overviewEmbed(guild, groups, total) {
-    const embed = new EmbedBuilder()
+    const embed = new RichEmbed()
         .setColor(COLOR)
         .setTitle(`📖 ${guild?.name ?? 'Server'} — Commands`)
         .setDescription([
@@ -151,7 +152,7 @@ function categoryEmbed(guild, key, list) {
         if (command.subs.length > 12) lines.push(`> ↳ …and ${command.subs.length - 12} more`);
     }
 
-    const embed = new EmbedBuilder()
+    const embed = new RichEmbed()
         .setColor(COLOR)
         .setTitle(`${icon} ${name}`)
         .setDescription(clip(lines.join('\n') || 'No commands here yet.', 4000))
@@ -215,7 +216,7 @@ export default {
         try {
             // Anywhere except the help channel: a hidden notice pointing to it
             if (interaction.channelId !== HELP_CHANNEL_ID && interaction.channel?.id !== HELP_CHANNEL_ID) {
-                const notice = new EmbedBuilder()
+                const notice = new RichEmbed()
                     .setColor(COLOR)
                     .setTitle('📖 Help lives in another channel')
                     .setDescription(`🧭 This command goes to <#${HELP_CHANNEL_ID}>.\nHead over there and run \`/help\` to see every command!`)

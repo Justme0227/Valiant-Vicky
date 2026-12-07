@@ -1,5 +1,6 @@
 import { AuditLogEvent, EmbedBuilder } from 'discord.js';
 import { logger } from './logger.js';
+import { RichEmbed } from './richEmbed.js';
 
 // ---- Settings (edit these) ----
 export const ACTION_LIMIT = 5;          // an admin may ban this many members...
@@ -52,7 +53,7 @@ async function notify(guild, embed) {
 }
 
 const alertEmbed = (title, description, color = 0xed4245) =>
-    new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp();
+    new RichEmbed().setColor(color).setTitle(title).setDescription(description).setTimestamp();
 
 // ---------------------------------------------------------------------------
 // Bots: only the server owner may add them

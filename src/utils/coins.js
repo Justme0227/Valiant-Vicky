@@ -6,6 +6,7 @@
  * Change the numbers in the SETTINGS block to tune the economy.
  */
 import { EmbedBuilder, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { RichEmbed } from './richEmbed.js';
 
 // ---------------------------------------------------------------------------
 // SETTINGS (edit these)
@@ -66,7 +67,7 @@ export function parseAmount(input, balance) {
 
 /** Embed in the same style for every game: colored side bar, balance in the footer. */
 export function coinEmbed({ title, description, color = COLORS.info, balance = null, fields = [] }) {
-    const embed = new EmbedBuilder().setColor(color).setTimestamp();
+    const embed = new RichEmbed().setColor(color).setTimestamp();
     if (title) embed.setTitle(title);
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);

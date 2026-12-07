@@ -14,6 +14,7 @@
  */
 import { EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { logger } from './logger.js';
+import { RichEmbed } from './richEmbed.js';
 
 // ---------------------------------------------------------------------------
 // Strike levels
@@ -270,7 +271,7 @@ export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by
 
     // DM first, so banned users still get it.
     await user.send({
-        embeds: [new EmbedBuilder()
+        embeds: [new RichEmbed()
             .setColor(level >= 5 ? 0xed4245 : 0xfee75c)
             .setTitle(`⚠️ You received Strike ${level} in ${guild.name}`)
             .addFields(
@@ -309,7 +310,7 @@ export async function logStrike(guild, { user, previous, level, reason, by, outc
         if (!channel?.isTextBased()) return;
         if (!channel.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.SendMessages)) return;
         await channel.send({
-            embeds: [new EmbedBuilder()
+            embeds: [new RichEmbed()
                 .setColor(level > previous ? (level >= 5 ? 0xed4245 : 0xfee75c) : 0x57f287)
                 .setTitle(title ?? `⚠️ Strike ${previous} → ${level}`)
                 .addFields(

@@ -1,6 +1,7 @@
 import { EmbedBuilder, Events, PermissionFlagsBits } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { detectOffense, getStrikeSettings, giveStrike, MAX_STRIKE, STRIKE_LEVELS } from '../utils/strikeSystem.js';
+import { RichEmbed } from '../utils/richEmbed.js';
 
 /**
  * Reads every server message and gives strikes for slurs / discrimination / insults.
@@ -41,7 +42,7 @@ export default {
             if (result.skipped) return;
 
             const level = STRIKE_LEVELS[result.level];
-            const embed = new EmbedBuilder()
+            const embed = new RichEmbed()
                 .setColor(result.level >= 5 ? 0xed4245 : 0xfee75c)
                 .setAuthor({ name: `🚨 ${author.username} received a strike`, iconURL: author.displayAvatarURL() })
                 .setDescription(`${author} broke the server rules and was given **Strike ${result.level}**. ⚠️`)

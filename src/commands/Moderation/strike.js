@@ -11,10 +11,11 @@ import {
     saveStrikeSettings,
     logStrike,
 } from '../../utils/strikeSystem.js';
+import { RichEmbed } from '../../utils/richEmbed.js';
 
 const RED = 0xed4245, YELLOW = 0xfee75c, GREEN = 0x57f287, BLUE = 0x5865f2;
 const note = (title, description, color = GREEN, fields = []) => ({
-    embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
+    embeds: [new RichEmbed().setColor(color).setTitle(title).setDescription(description).addFields(fields).setTimestamp()],
     allowedMentions: { parse: [] },
 });
 const VANISH_MS = 20_000;
@@ -137,7 +138,7 @@ export default {
                 const history = data.history.slice(-10).reverse()
                     .map(h => `<t:${Math.floor(h.at / 1000)}:R> **${h.from} → ${h.to}** · ${h.reason} · *${String(h.by).split(' (')[0]}*`)
                     .join('\n');
-                const embed = new EmbedBuilder()
+                const embed = new RichEmbed()
                     .setColor(data.level >= 5 ? 0xed4245 : data.level ? 0xfee75c : 0x57f287)
                     .setTitle(`📋 Strikes for ${user.tag}`)
                     .setThumbnail(user.displayAvatarURL())
@@ -189,7 +190,7 @@ export default {
                     '➕ Every offense adds at least +1 strike. 👑 Admins are never auto-struck.',
                 ].join('\n');
                 const words = settings.words.length ? settings.words.map(w => `||${w.word}|| → Strike ${w.level}`).join('\n') : 'None';
-                const embed = new EmbedBuilder()
+                const embed = new RichEmbed()
                     .setColor(0x5865f2)
                     .setTitle('🛡️ Strike system')
                     .addFields(
