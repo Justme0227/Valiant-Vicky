@@ -82,6 +82,7 @@ const BANNED_PROFANITY_TOKENS = [
     /^c+u+n+t+[sy]*$/,
     /^w+h+o+r+e+s*$/,
     /^s+l+u+t+s*$/,
+    /^n?b+i+t+c+h+(?:e+s+|y+|i+n+g+)?i*s*$/,
 ];
 const BANNED_PROFANITY_SQUASHED = [/m+o+t+h+[ae]+r+f+u+c*k+/];
 
