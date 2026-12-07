@@ -107,7 +107,13 @@ function makeInteraction(message, options) {
         async reply(payload) {
             const { rest, ephemeral } = strip(payload);
             interaction.replied = true;
-            sent = await message.reply({ ...rest, allowedMentions: rest.allowedMentions ?? noPing });
+            try {
+                sent = await message.reply({ ...rest, allowedMentions: rest.allowedMentions ?? noPing });
+            } catch (error) {
+                logger.error('[Coins] could not reply to ? message:', error);
+                await message.channel.send(`❌ I couldn't reply: ${String(error.message).slice(0, 200)}`).catch(() => {});
+                throw error;
+            }
             // "private" replies (errors) can't be private here, so clean them up
             if (ephemeral && !rest.components?.length) setTimeout(() => sent.delete().catch(() => {}), 8000);
             return { resource: { message: sent } };
@@ -151,6 +157,7 @@ export async function handleEconomyPrefix(message, client) {
                 return id ? client.users.fetch(id).catch(() => null) : null;
             },
         };
+        logger.info(`[Coins] running ? command "${key}"`);
         const options = await route.build(args, ctx);
         const missing = (options._needs ?? []).filter((n) => options[n] === null || options[n] === undefined || options[n] === '');
         if (missing.length) {
@@ -162,6 +169,7 @@ export async function handleEconomyPrefix(message, client) {
         return true;
     } catch (error) {
         logger.error('[Coins] economy prefix failed:', error);
+        await message.channel.send(`❌ Economy error: ${String(error.message).slice(0, 200)}`).catch(() => {});
         return true;
     }
 }
