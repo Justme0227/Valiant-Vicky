@@ -1,0 +1,166 @@
+import { MessageFlags } from 'discord.js';
+import { logger } from './logger.js';
+import coinsCommand from '../commands/Economy/coins.js';
+import coinflipCommand from '../commands/Economy/coinflip.js';
+import triviaCommand from '../commands/Economy/trivia.js';
+import memoryCommand from '../commands/Economy/memory.js';
+import shopCommand from '../commands/Economy/shop.js';
+import inventoryCommand from '../commands/Economy/inventory.js';
+import { DIFFICULTIES } from './triviaQuestions.js';
+
+// The short prefix for economy commands, e.g. ?bal  ?cf 100 t
+export const ECONOMY_PREFIX = '?';
+
+const SIDES = { h: 'heads', head: 'heads', heads: 'heads', t: 'tails', tail: 'tails', tails: 'tails' };
+
+const HELP = [
+    '**🪙 Economy shortcuts** (slash commands work too)',
+    '`?bal [@user]` · balance',
+    '`?lb` · leaderboard',
+    '`?cf <amount> <h/t>` · coinflip (`?cf 232 t`, `?cf all h`)',
+    '`?trivia [easy/medium/hard/extreme/demon]` · trivia',
+    '`?memory` · memory game',
+    '`?shop` · shop · `?inv` · inventory',
+    '`?nick <new name>` · change nickname (needs the pass)',
+].join('\n');
+
+const idFromMention = (text) => text?.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,22}$/.test(text ?? '') ? text : null);
+
+// Each entry builds the options for a command from the words after the alias.
+const ROUTES = {
+    bal: { command: coinsCommand, build: async (a, ctx) => ({ sub: 'balance', user: await ctx.user(a[0]) }) },
+    lb: { command: coinsCommand, build: async () => ({ sub: 'leaderboard' }) },
+    cf: {
+        command: coinflipCommand,
+        build: async (a) => {
+            const sideWord = a.find((w) => SIDES[w.toLowerCase()]);
+            const amount = a.find((w) => w !== sideWord);
+            return { amount: amount ?? '', side: sideWord ? SIDES[sideWord.toLowerCase()] : null, _needs: ['amount', 'side'] };
+        },
+        usage: '`?cf <amount> <h/t>`, for example `?cf 100 t`',
+    },
+    trivia: {
+        command: triviaCommand,
+        build: async (a) => {
+            const w = a[0]?.toLowerCase();
+            const diff = w ? Object.keys(DIFFICULTIES).find((k) => k.startsWith(w)) : null;
+            return { difficulty: diff ?? null };
+        },
+    },
+    memory: { command: memoryCommand, build: async () => ({}) },
+    shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
+    inv: { command: inventoryCommand, build: async () => ({}) },
+    nick: {
+        command: shopCommand,
+        build: async (a) => ({ sub: 'nickname', name: a.join(' ') || '', _needs: ['name'] }),
+        usage: '`?nick <new name>` (or `?nick reset`)',
+    },
+    addcoins: {
+        command: coinsCommand,
+        build: async (a, ctx) => ({ sub: 'add', user: await ctx.user(a[0]), amount: Number.parseInt(a[1], 10) || null, _needs: ['user', 'amount'] }),
+        usage: '`?addcoins @user <amount>`',
+    },
+    removecoins: {
+        command: coinsCommand,
+        build: async (a, ctx) => ({ sub: 'remove', user: await ctx.user(a[0]), amount: Number.parseInt(a[1], 10) || null, _needs: ['user', 'amount'] }),
+        usage: '`?removecoins @user <amount>`',
+    },
+};
+
+const ALIASES = {
+    bal: 'bal', balance: 'bal', coins: 'bal', coin: 'bal', bank: 'bal', money: 'bal', wallet: 'bal',
+    lb: 'lb', top: 'lb', leaderboard: 'lb', rich: 'lb', baltop: 'lb',
+    cf: 'cf', coinflip: 'cf', flip: 'cf',
+    trivia: 'trivia', tr: 'trivia', quiz: 'trivia',
+    memory: 'memory', mem: 'memory',
+    shop: 'shop', store: 'shop',
+    inv: 'inv', inventory: 'inv', bag: 'inv',
+    nick: 'nick', nickname: 'nick',
+    addcoins: 'addcoins', removecoins: 'removecoins',
+};
+
+function makeInteraction(message, options) {
+    let sent = null;
+    const strip = (payload) => {
+        const { flags, withResponse, ...rest } = typeof payload === 'string' ? { content: payload } : payload;
+        return { rest, ephemeral: Boolean(flags) && (flags === MessageFlags.Ephemeral || (flags & MessageFlags.Ephemeral) !== 0) };
+    };
+    const noPing = { repliedUser: false, parse: [] };
+
+    const interaction = {
+        client: message.client,
+        guild: message.guild,
+        guildId: message.guild.id,
+        channel: message.channel,
+        user: message.author,
+        member: message.member,
+        memberPermissions: message.member?.permissions ?? null,
+        replied: false,
+        deferred: false,
+        options: {
+            getSubcommand: () => options.sub ?? null,
+            getString: (n) => (options[n] ?? null) === null ? null : String(options[n]),
+            getInteger: (n) => options[n] ?? null,
+            getUser: (n) => options[n] ?? null,
+            getRole: (n) => options[n] ?? null,
+        },
+        async reply(payload) {
+            const { rest, ephemeral } = strip(payload);
+            interaction.replied = true;
+            sent = await message.reply({ ...rest, allowedMentions: rest.allowedMentions ?? noPing });
+            // "private" replies (errors) can't be private here, so clean them up
+            if (ephemeral && !rest.components?.length) setTimeout(() => sent.delete().catch(() => {}), 8000);
+            return { resource: { message: sent } };
+        },
+        async editReply(payload) {
+            const { rest } = strip(payload);
+            return sent ? sent.edit(rest) : interaction.reply(payload);
+        },
+        async followUp(payload) {
+            const { rest } = strip(payload);
+            return message.channel.send({ ...rest, allowedMentions: noPing });
+        },
+        async fetchReply() { return sent; },
+        async deleteReply() { return sent?.delete(); },
+    };
+    return interaction;
+}
+
+/** Returns true when the message was an economy shortcut (so other prefix handling is skipped). */
+export async function handleEconomyPrefix(message, client) {
+    try {
+        const content = message.content;
+        if (!content.startsWith(ECONOMY_PREFIX)) return false;
+        const words = content.slice(ECONOMY_PREFIX.length).trim().split(/\s+/).filter(Boolean);
+        if (!words.length) return false;
+
+        const word = words[0].toLowerCase();
+        if (word === 'eco' || word === 'economy' || word === 'coinhelp') {
+            await message.reply({ content: HELP, allowedMentions: { repliedUser: false, parse: [] } }).catch(() => {});
+            return true;
+        }
+        const key = ALIASES[word];
+        if (!key) return false;
+        const route = ROUTES[key];
+        const args = words.slice(1);
+
+        const ctx = {
+            user: async (text) => {
+                const id = idFromMention(text);
+                return id ? client.users.fetch(id).catch(() => null) : null;
+            },
+        };
+        const options = await route.build(args, ctx);
+        const missing = (options._needs ?? []).filter((n) => options[n] === null || options[n] === undefined || options[n] === '');
+        if (missing.length) {
+            await message.reply({ content: `❌ Usage: ${route.usage}`, allowedMentions: { repliedUser: false, parse: [] } }).catch(() => {});
+            return true;
+        }
+        const interaction = makeInteraction(message, options);
+        await route.command.execute(interaction, null, client);
+        return true;
+    } catch (error) {
+        logger.error('[Coins] economy prefix failed:', error);
+        return true;
+    }
+}
