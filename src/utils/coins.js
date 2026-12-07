@@ -43,7 +43,7 @@ export function coinEmbed({ title, description, color = COLORS.info, balance = n
     if (title) embed.setTitle(title);
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);
-    if (balance !== null) embed.setFooter({ text: `Balance: ${fmt(balance)}` });
+    if (balance !== null) embed.setFooter({ text: `Balance: ${fmt(balance)} coins` });
     return embed;
 }
 
