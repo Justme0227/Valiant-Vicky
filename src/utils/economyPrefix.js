@@ -6,6 +6,7 @@ import triviaCommand from '../commands/Economy/trivia.js';
 import memoryCommand from '../commands/Economy/memory.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
+import helpCommand from '../commands/Core/help.js';
 import { DIFFICULTIES } from './triviaQuestions.js';
 
 // The short prefix for economy commands, e.g. ?bal  ?cf 100 t
@@ -22,6 +23,7 @@ const HELP = [
     '`?memory` · memory game',
     '`?shop` · shop · `?inv` · inventory',
     '`?nick <new name>` · change nickname (needs the pass)',
+    '`?help` · every command, organized',
 ].join('\n');
 
 const idFromMention = (text) => text?.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,22}$/.test(text ?? '') ? text : null);
@@ -50,6 +52,7 @@ const ROUTES = {
     memory: { command: memoryCommand, build: async () => ({}) },
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
     inv: { command: inventoryCommand, build: async () => ({}) },
+    help: { command: helpCommand, build: async () => ({}) },
     nick: {
         command: shopCommand,
         build: async (a) => ({ sub: 'nickname', name: a.join(' ') || '', _needs: ['name'] }),
@@ -76,6 +79,7 @@ const ALIASES = {
     shop: 'shop', store: 'shop',
     inv: 'inv', inventory: 'inv', bag: 'inv',
     nick: 'nick', nickname: 'nick',
+    help: 'help', commands: 'help', cmds: 'help',
     addcoins: 'addcoins', removecoins: 'removecoins',
 };
 
