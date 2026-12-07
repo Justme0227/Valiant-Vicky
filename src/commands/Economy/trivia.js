@@ -4,6 +4,8 @@ import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, getUser, startGame,
 import { DIFFICULTIES, pickQuestion } from '../../utils/triviaQuestions.js';
 
 const ANSWER_SECONDS = 30;
+const COOLDOWN_SECONDS = 45;   // wait this long between trivia questions
+const lastTrivia = new Map();  // userId -> when they last started a question
 
 export default {
     slashOnly: true,
@@ -23,8 +25,21 @@ export default {
         let started = false;
 
         try {
+            const readyAt = (lastTrivia.get(userId) ?? 0) + COOLDOWN_SECONDS * 1000;
+            if (Date.now() < readyAt) {
+                const cooling = coinEmbed({
+                    title: '⏳ Trivia is on cooldown',
+                    description: `You can play trivia again <t:${Math.ceil(readyAt / 1000)}:R>.`,
+                    color: COLORS.lose,
+                });
+                return interaction.reply({ embeds: [cooling], flags: MessageFlags.Ephemeral });
+            }
+
             const blocked = gameBlocker(interaction);
             if (blocked) return interaction.reply(blocked);
+            lastTrivia.set(userId, Date.now());
+            const nextAt = Math.ceil((Date.now() + COOLDOWN_SECONDS * 1000) / 1000);
+            const nextField = { name: '⏳ Next trivia', value: `<t:${nextAt}:R>`, inline: true };
 
             const q = pickQuestion(interaction.options.getString('difficulty'));
             const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -44,7 +59,7 @@ export default {
                 title: `🧠 Trivia ${q.emoji} ${q.label}`,
                 description: `**${q.question}**`,
                 color: q.color,
-                fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }],
+                fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }, nextField],
             }).setFooter({ text: `🪙 Balance: ${fmt(startBalance)} coins • ${ANSWER_SECONDS}s to answer` });
 
             startGame(userId);
@@ -80,7 +95,7 @@ export default {
                             : `💡 The answer was **${correctText}**. No coins this time.`}`,
                         color: right ? COLORS.win : COLORS.lose,
                         balance: result.data.coins,
-                        fields: [{ name: '📊 Difficulty', value: `${q.emoji} ${q.label}`, inline: true }],
+                        fields: [{ name: '📊 Difficulty', value: `${q.emoji} ${q.label}`, inline: true }, nextField],
                     });
                     await i.update({ embeds: [done], components: [buildRow(picked, true)] });
                 } catch (error) {
@@ -101,6 +116,7 @@ export default {
                         description: `**${q.question}**\n\nThe answer was **${correctText}**.`,
                         color: COLORS.lose,
                         balance: startBalance,
+                        fields: [nextField],
                     })],
                     components: [buildRow(null, true)],
                 }).catch(() => {});
