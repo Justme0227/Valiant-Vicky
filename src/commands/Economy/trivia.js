@@ -45,7 +45,7 @@ export default {
                 description: `**${q.question}**`,
                 color: q.color,
                 fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }],
-            }).setFooter({ text: `Balance: ${fmt(startBalance)} coins • ${ANSWER_SECONDS}s to answer` });
+            }).setFooter({ text: `🪙 Balance: ${fmt(startBalance)} coins • ${ANSWER_SECONDS}s to answer` });
 
             startGame(userId);
             started = true;

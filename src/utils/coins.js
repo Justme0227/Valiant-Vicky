@@ -11,7 +11,34 @@ import { EmbedBuilder, MessageFlags, PermissionFlagsBits } from 'discord.js';
 // SETTINGS (edit these)
 // ---------------------------------------------------------------------------
 
-export const COIN = '🪙';                 // coin icon shown everywhere
+export const FOOTER_COIN = '🪙';          // footers can't show custom emojis, so this one is always the plain emoji
+export const COIN_NAME = 'coin';          // name of a custom emoji to use instead of 🪙 (any server the bot is in)
+// Shown in titles and text. Becomes your custom emoji (named COIN_NAME) once the bot finds it.
+export let COIN = '🪙';
+
+let coinCheckedAt = 0;
+/** Looks for a custom emoji called "coin" (server or bot emoji) and uses it as COIN. Checked every 10 minutes. */
+export async function ensureCoinEmoji(client) {
+    if (Date.now() - coinCheckedAt < 10 * 60_000) return COIN;
+    coinCheckedAt = Date.now();
+    try {
+        const wanted = COIN_NAME.toLowerCase();
+        const usable = (e) => e?.name && e.available !== false;
+        let found = client.emojis?.cache?.find((e) => usable(e) && e.name.toLowerCase() === wanted);
+        if (!found) {
+            const appEmojis = await Promise.race([
+                client.application?.emojis?.fetch?.(),
+                new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+            ]).catch(() => null);
+            found = appEmojis?.find?.((e) => e.name?.toLowerCase() === wanted) ?? null;
+        }
+        if (!found) found = client.emojis?.cache?.find((e) => usable(e) && e.name.toLowerCase().includes(wanted));
+        COIN = found ? `<${found.animated ? 'a' : ''}:${found.name}:${found.id}>` : '🪙';
+    } catch {
+        COIN = '🪙';
+    }
+    return COIN;
+}
 export const STARTING_COINS = 100;        // what a brand-new player starts with
 export const COMMAND_GAP_SECONDS = 3;     // "too fast" guard between game commands (match your channel slowmode)
 export const DEFAULT_NICK_PRICE = 500;    // price of the nickname pass (admins can change it with /shop nickprice)
@@ -43,7 +70,7 @@ export function coinEmbed({ title, description, color = COLORS.info, balance = n
     if (title) embed.setTitle(title);
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);
-    if (balance !== null) embed.setFooter({ text: `Balance: ${fmt(balance)} coins` });
+    if (balance !== null) embed.setFooter({ text: `${FOOTER_COIN} Balance: ${fmt(balance)} coins` });
     return embed;
 }
 
@@ -78,6 +105,7 @@ function normaliseUser(raw) {
 }
 
 export async function getUser(client, guildId, userId) {
+    await ensureCoinEmoji(client);
     const raw = await client.db.get(userKey(guildId, userId)).catch(() => null);
     return normaliseUser(raw);
 }
@@ -123,6 +151,7 @@ export async function addCoins(client, guildId, userId, amount, statChange = nul
 }
 
 export async function getLeaderboard(client, guildId) {
+    await ensureCoinEmoji(client);
     const prefix = userPrefix(guildId);
     let keys = await client.db.list(prefix);
     if (!Array.isArray(keys)) keys = keys && typeof keys === 'object' ? Object.keys(keys) : [];
@@ -140,6 +169,7 @@ export async function getLeaderboard(client, guildId) {
 }
 
 export async function getSettings(client, guildId) {
+    await ensureCoinEmoji(client);
     const raw = await client.db.get(settingsKey(guildId)).catch(() => null);
     return {
         nickPrice: Number.isFinite(raw?.nickPrice) ? raw.nickPrice : DEFAULT_NICK_PRICE,

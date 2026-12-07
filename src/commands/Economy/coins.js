@@ -80,7 +80,7 @@ export default {
                     title: `${COIN} Coin Leaderboard`,
                     description: lines.length ? lines.join('\n') : 'Nobody has coins yet. Play `/trivia`, `/memory` or `/coinflip`!',
                     color: COLORS.info,
-                }).setFooter({ text: `${rank ? `Your rank: #${rank}` : 'Not ranked yet'} • Balance: ${fmt(myCoins)} coins` });
+                }).setFooter({ text: `${rank ? `Your rank: #${rank}` : 'Not ranked yet'} • 🪙 Balance: ${fmt(myCoins)} coins` });
                 return interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
             }
 
