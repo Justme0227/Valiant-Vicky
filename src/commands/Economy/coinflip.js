@@ -9,6 +9,7 @@ import {
     gameBlocker,
     getUser,
     parseAmount,
+    trackGamble,
     updateUser,
 } from '../../utils/coins.js';
 
@@ -51,6 +52,7 @@ export default {
                 if (bet > d.coins) return { noSave: true, tooMuch: true };
                 d.coins += won ? bet : -bet;
                 if (won) d.stats.flipsWon++; else d.stats.flipsLost++;
+                trackGamble(d, bet, won ? bet : -bet);
                 return {};
             });
             if (result.tooMuch) return interaction.reply(ephemeral(`❌ You only have ${COIN} **${fmt(result.data.coins)}** coins.`));

@@ -4,6 +4,9 @@ import coinsCommand from '../commands/Economy/coins.js';
 import coinflipCommand from '../commands/Economy/coinflip.js';
 import triviaCommand from '../commands/Economy/trivia.js';
 import memoryCommand from '../commands/Economy/memory.js';
+import minesCommand from '../commands/Economy/mines.js';
+import blackjackCommand from '../commands/Economy/blackjack.js';
+import statsCommand from '../commands/Economy/gamblingstats.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
 import helpCommand from '../commands/Core/help.js';
@@ -21,6 +24,8 @@ const HELP = [
     '`?cf <amount> <h/t>` · coinflip (`?cf 232 t`, `?cf all h`)',
     '`?trivia [easy/medium/hard/extreme/demon]` · trivia',
     '`?memory` · memory game',
+    '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack',
+    '`?stats [@user]` · gambling stats',
     '`?shop` · shop · `?inv` · inventory',
     '`?nick <new name>` · change nickname (needs the pass)',
     '`?help` · every command, organized',
@@ -50,6 +55,17 @@ const ROUTES = {
         },
     },
     memory: { command: memoryCommand, build: async () => ({}) },
+    mines: {
+        command: minesCommand,
+        build: async (a) => ({ amount: a[0] ?? '', mines: Number.parseInt(a[1], 10) || null, _needs: ['amount'] }),
+        usage: '`?mines <amount> [mines]`, for example `?mines 3000 5`',
+    },
+    bj: {
+        command: blackjackCommand,
+        build: async (a) => ({ amount: a[0] ?? '', _needs: ['amount'] }),
+        usage: '`?bj <amount>`, for example `?bj 500` or `?bj all`',
+    },
+    stats: { command: statsCommand, build: async (a, ctx) => ({ user: await ctx.user(a[0]) }) },
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
     inv: { command: inventoryCommand, build: async () => ({}) },
     help: { command: helpCommand, build: async () => ({}) },
@@ -76,6 +92,9 @@ const ALIASES = {
     cf: 'cf', coinflip: 'cf', flip: 'cf',
     trivia: 'trivia', tr: 'trivia', quiz: 'trivia',
     memory: 'memory', mem: 'memory',
+    mines: 'mines', mine: 'mines',
+    bj: 'bj', blackjack: 'bj',
+    stats: 'stats', gamblingstats: 'stats', gstats: 'stats',
     shop: 'shop', store: 'shop',
     inv: 'inv', inventory: 'inv', bag: 'inv',
     nick: 'nick', nickname: 'nick',

@@ -3,9 +3,9 @@ import { logger } from '../../utils/logger.js';
 import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, getUser, startGame, updateUser } from '../../utils/coins.js';
 
 // ---- Settings (edit these) ----
-const MAX_MISTAKES = 6;      // this many wrong matches and you lose
+const MAX_MISTAKES = 10;     // this many wrong matches and you lose (= your lives)
 const REWARD_BASE = 150;     // coins for a perfect game
-const REWARD_PENALTY = 15;   // coins lost for each mistake
+const REWARD_PENALTY = 9;    // coins lost for each mistake
 const REWARD_MIN = 60;       // the least you can win
 const IDLE_MINUTES = 3;      // game ends if nobody clicks for this long
 const REVEAL_MS = 1200;      // how long a wrong pair stays visible
@@ -53,7 +53,7 @@ export default {
             let shownBalance = (await getUser(client, guildId, userId)).coins;
 
             const reward = () => Math.max(REWARD_MIN, REWARD_BASE - mistakes * REWARD_PENALTY);
-            const hearts = () => '❤️'.repeat(MAX_MISTAKES - mistakes) + '🖤'.repeat(mistakes);
+            const hearts = () => `❤️ \`${MAX_MISTAKES - mistakes} Lives\``;
 
             const view = (revealAll = false) => {
                 const rows = [];

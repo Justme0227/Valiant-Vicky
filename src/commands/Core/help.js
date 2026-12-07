@@ -21,7 +21,7 @@ const HELP_CHANNEL_ID = '1579354750313431131';
 // An emoji for each command. Anything not listed uses its category's icon.
 const COMMAND_EMOJI = {
     commands: '🎛️', configwizard: '🧙', help: '📖', ping: '🏓', stats: '📊', support: '💬', uptime: '⏱️',
-    coinflip: '🎲', coins: '🪙', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
+    coinflip: '🎲', coins: '🪙', mines: '💣', blackjack: '🃏', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
     count: '🔢', fight: '⚔️', roll: '🎰',
     gcreate: '🎁', gdelete: '🗑️', gend: '🏁', greroll: '🔄',
     jointocreate: '🔊',
@@ -166,6 +166,7 @@ function categoryEmbed(guild, key, list) {
                 value: [
                     '`?bal` (`?coins`) — your balance · `?lb` — leaderboard',
                     '`?cf <amount> <h/t>` — coinflip · `?trivia [difficulty]` · `?memory`',
+                    '`?mines <amount> [mines]` · `?bj <amount>` — mines and blackjack · `?stats` — gambling stats',
                     '`?shop` · `?inv` — shop and inventory · `?nick <name>` — change nickname',
                 ].join('\n'),
             },

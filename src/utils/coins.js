@@ -101,8 +101,23 @@ function normaliseUser(raw) {
             triviaWrong: stats.triviaWrong || 0,
             memoryWins: stats.memoryWins || 0,
             memoryLosses: stats.memoryLosses || 0,
+            minesWon: stats.minesWon || 0,
+            minesLost: stats.minesLost || 0,
+            bjWon: stats.bjWon || 0,
+            bjLost: stats.bjLost || 0,
+            bjPush: stats.bjPush || 0,
+            wagered: stats.wagered || 0,   // total coins put down on gambling games
+            profit: stats.profit || 0,     // net coins won (negative = lost)
+            biggestWin: stats.biggestWin || 0,
         },
     };
+}
+
+/** Records a finished gambling round in a player's stats. `net` = coins won (negative = lost). */
+export function trackGamble(data, bet, net) {
+    data.stats.wagered += bet;
+    data.stats.profit += net;
+    if (net > data.stats.biggestWin) data.stats.biggestWin = net;
 }
 
 export async function getUser(client, guildId, userId) {
