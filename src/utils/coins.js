@@ -95,6 +95,7 @@ function normaliseUser(raw) {
         nickPass: Boolean(data?.nickPass),
         lastDaily: Number(data?.lastDaily) || 0,   // when /daily was last claimed
         lastWork: Number(data?.lastWork) || 0,     // when /work was last used
+        workDay: data?.workDay && typeof data.workDay === 'object' ? { earned: Number(data.workDay.earned) || 0, start: Number(data.workDay.start) || 0 } : { earned: 0, start: 0 }, // coins earned from /work in the current 24h window
         triviaUses: data?.triviaUses && typeof data.triviaUses === 'object' ? data.triviaUses : {}, // difficulty -> { count, start }
         roles: Array.isArray(data?.roles) ? data.roles : [],
         stats: {
