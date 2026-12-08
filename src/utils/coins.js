@@ -95,6 +95,7 @@ function normaliseUser(raw) {
         nickPass: Boolean(data?.nickPass),
         lastDaily: Number(data?.lastDaily) || 0,   // when /daily was last claimed
         lastWork: Number(data?.lastWork) || 0,     // when /work was last used
+        triviaUses: data?.triviaUses && typeof data.triviaUses === 'object' ? data.triviaUses : {}, // difficulty -> { count, start }
         roles: Array.isArray(data?.roles) ? data.roles : [],
         stats: {
             flipsWon: stats.flipsWon || 0,

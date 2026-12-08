@@ -7,6 +7,19 @@ const ANSWER_SECONDS = 30;
 const COOLDOWN_SECONDS = 45;   // wait this long between trivia questions
 const lastTrivia = new Map();  // userId -> when they last started a question
 
+// Daily cap: you can earn at most DAILY_CAP_COINS from each difficulty per 24 hours.
+// That means easy 33 plays, medium 20, hard 12, extreme 8, demon 5.
+const DAILY_CAP_COINS = 1000;
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+const maxUses = (key) => Math.max(1, Math.floor(DAILY_CAP_COINS / DIFFICULTIES[key].reward));
+
+/** How many plays of a difficulty are used up right now, and when the window resets. */
+function usage(user, key, now = Date.now()) {
+    const entry = user.triviaUses?.[key];
+    if (!entry || now - entry.start >= WINDOW_MS) return { used: 0, resetAt: null };
+    return { used: entry.count, resetAt: entry.start + WINDOW_MS };
+}
+
 export default {
     slashOnly: true,
     data: new SlashCommandBuilder()
@@ -37,11 +50,64 @@ export default {
 
             const blocked = gameBlocker(interaction);
             if (blocked) return interaction.reply(blocked);
+
+            // Daily limit per difficulty
+            const now = Date.now();
+            const chosen = interaction.options.getString('difficulty');
+            const player = await getUser(client, guildId, userId);
+            const capped = (key) => usage(player, key, now).used >= maxUses(key);
+            const resetOf = (key) => usage(player, key, now).resetAt;
+
+            let key = chosen;
+            if (key && capped(key)) {
+                return interaction.reply({
+                    embeds: [coinEmbed({
+                        title: `🚫 ${DIFFICULTIES[key].emoji} ${DIFFICULTIES[key].label} limit reached`,
+                        description: `You can only play **${DIFFICULTIES[key].label}** trivia **${maxUses(key)}** times per day.
+You can play it again <t:${Math.ceil(resetOf(key) / 1000)}:R>.
+
+Try another difficulty in the meantime!`,
+                        color: COLORS.lose,
+                        balance: player.coins,
+                    })],
+                    flags: MessageFlags.Ephemeral,
+                });
+            }
+            if (!key) {
+                const open = Object.keys(DIFFICULTIES).filter((k) => !capped(k));
+                if (!open.length) {
+                    const soonest = Math.min(...Object.keys(DIFFICULTIES).map(resetOf));
+                    return interaction.reply({
+                        embeds: [coinEmbed({
+                            title: '🚫 Daily trivia limit reached',
+                            description: `You've used up every difficulty for today.
+Trivia opens up again <t:${Math.ceil(soonest / 1000)}:R>.`,
+                            color: COLORS.lose,
+                            balance: player.coins,
+                        })],
+                        flags: MessageFlags.Ephemeral,
+                    });
+                }
+                let roll = Math.random() * open.reduce((sum, k) => sum + DIFFICULTIES[k].weight, 0);
+                key = open.find((k) => (roll -= DIFFICULTIES[k].weight) < 0) ?? open[0];
+            }
+
+            // Count this play (checked again inside the lock so two quick commands can't sneak past)
+            const claim = await updateUser(client, guildId, userId, (d) => {
+                const entry = d.triviaUses[key];
+                const fresh = !entry || now - entry.start >= WINDOW_MS;
+                const count = fresh ? 0 : entry.count;
+                if (count >= maxUses(key)) return { noSave: true, full: true };
+                d.triviaUses[key] = { count: count + 1, start: fresh ? now : entry.start };
+                return { left: maxUses(key) - (count + 1) };
+            });
+            if (claim.full) return interaction.reply({ content: '🚫 You\'ve reached today\'s limit for that difficulty. Try again later.', flags: MessageFlags.Ephemeral });
+
             lastTrivia.set(userId, Date.now());
             const nextAt = Math.ceil((Date.now() + COOLDOWN_SECONDS * 1000) / 1000);
             const nextField = { name: '⏳ Next trivia', value: `<t:${nextAt}:R>`, inline: true };
 
-            const q = pickQuestion(interaction.options.getString('difficulty'));
+            const q = pickQuestion(key);
             const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
             const id = (n) => `trivia-${sid}-${n}`;
 
@@ -59,7 +125,7 @@ export default {
                 title: `🧠 Trivia ${q.emoji} ${q.label}`,
                 description: `**${q.question}**`,
                 color: q.color,
-                fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }, nextField],
+                fields: [{ name: '🏆 Reward', value: `${COIN} **${fmt(q.reward)}** coins`, inline: true }, { name: '🎟️ Left today', value: `**${claim.left}** / ${maxUses(key)} ${q.label}`, inline: true }, nextField],
             }).setFooter({ text: `🪙 Balance: ${fmt(startBalance)} coins • ${ANSWER_SECONDS}s to answer` });
 
             startGame(userId);
