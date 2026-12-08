@@ -93,6 +93,8 @@ function normaliseUser(raw) {
     return {
         coins: data ? Math.max(0, Math.trunc(Number(data.coins) || 0)) : STARTING_COINS,
         nickPass: Boolean(data?.nickPass),
+        lastDaily: Number(data?.lastDaily) || 0,   // when /daily was last claimed
+        lastWork: Number(data?.lastWork) || 0,     // when /work was last used
         roles: Array.isArray(data?.roles) ? data.roles : [],
         stats: {
             flipsWon: stats.flipsWon || 0,

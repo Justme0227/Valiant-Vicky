@@ -7,6 +7,8 @@ import memoryCommand from '../commands/Economy/memory.js';
 import minesCommand from '../commands/Economy/mines.js';
 import blackjackCommand from '../commands/Economy/blackjack.js';
 import statsCommand from '../commands/Economy/gamblingstats.js';
+import dailyCommand from '../commands/Economy/daily.js';
+import workCommand from '../commands/Economy/work.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
 import helpCommand from '../commands/Core/help.js';
@@ -23,6 +25,7 @@ const HELP = [
     '`?lb` · leaderboard',
     '`?cf <amount> <h/t>` · coinflip (`?cf 232 t`, `?cf all h`)',
     '`?trivia [easy/medium/hard/extreme/demon]` · trivia',
+    '`?daily` · free coins every day · `?work` · do a shift for coins',
     '`?memory` · memory game',
     '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack',
     '`?stats [@user]` · gambling stats',
@@ -55,6 +58,8 @@ const ROUTES = {
         },
     },
     memory: { command: memoryCommand, build: async () => ({}) },
+    daily: { command: dailyCommand, build: async () => ({}) },
+    work: { command: workCommand, build: async () => ({}) },
     mines: {
         command: minesCommand,
         build: async (a) => ({ amount: a[0] ?? '', mines: Number.parseInt(a[1], 10) || null, _needs: ['amount'] }),
@@ -92,6 +97,8 @@ const ALIASES = {
     cf: 'cf', coinflip: 'cf', flip: 'cf',
     trivia: 'trivia', tr: 'trivia', quiz: 'trivia',
     memory: 'memory', mem: 'memory',
+    daily: 'daily', claim: 'daily',
+    work: 'work', shift: 'work',
     mines: 'mines', mine: 'mines',
     bj: 'bj', blackjack: 'bj',
     stats: 'stats', gamblingstats: 'stats', gstats: 'stats',
