@@ -7,10 +7,12 @@ export const REAPPLY_HOURS = 24;          // how long someone must wait before s
 const ANSWER_WAIT_MS = 10 * 60_000;       // time to answer each question
 const CONFIRM_WAIT_MS = 5 * 60_000;       // time to press Submit
 const MAX_ANSWER_LENGTH = 3500;
-const COLOR = 0x5865f2;
-const GREEN = 0x57f287;
-const RED = 0xed4245;
-const YELLOW = 0xfee75c;
+// Everything the applicant sees uses Vicky's gold
+export const GOLD = 0xf1c40f;
+const COLOR = GOLD;
+const GREEN = GOLD;
+const RED = GOLD;
+const YELLOW = GOLD;
 
 const configKey = (guildId) => `dmapps:${guildId}`;
 const subKey = (id) => `dmapp_sub:${id}`;

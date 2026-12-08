@@ -1,15 +1,20 @@
 import {
     ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ChannelSelectMenuBuilder,
     ChannelType,
     MessageFlags,
     ModalBuilder,
     PermissionFlagsBits,
     SlashCommandBuilder,
+    StringSelectMenuBuilder,
     TextInputBuilder,
     TextInputStyle,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
-import { REAPPLY_HOURS, box, getConfig, saveConfig } from '../../utils/dmApplications.js';
+import { RichEmbed } from '../../utils/richEmbed.js';
+import { GOLD, REAPPLY_HOURS, box, getConfig, saveConfig } from '../../utils/dmApplications.js';
 
 const MODAL_WAIT_MS = 10 * 60_000;
 const nameOption = (o) => o.setName('name').setDescription('Application name (like staffapply)').setRequired(true).setAutocomplete(true);
@@ -18,8 +23,9 @@ export default {
     data: new SlashCommandBuilder()
         .setName('dmapp')
         .setDescription('Set up applications that people send by DMing the bot')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
         .setDMPermission(false)
+        .addSubcommand((s) => s.setName('panel').setDescription('Open the control panel (easiest way to manage applications)'))
         .addSubcommand((s) => s
             .setName('create')
             .setDescription('Create an application')
@@ -45,6 +51,7 @@ export default {
 
     async autocomplete(interaction) {
         try {
+            if (interaction.user.id !== interaction.guild?.ownerId) return await interaction.respond([]);
             const config = await getConfig(interaction.client, interaction.guildId);
             const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
             const choices = Object.entries(config.apps)
@@ -65,6 +72,12 @@ export default {
         const say = (title, text, color) => interaction.reply({ embeds: [box(title, text, color)], ...hidden });
 
         try {
+            // Only the server owner can create or change applications
+            if (interaction.user.id !== interaction.guild.ownerId) {
+                return await say('🔒 Owner only', 'Only the **server owner** can create or change applications.', 0xed4245);
+            }
+            if (sub === 'panel') return await openPanel(interaction);
+
             const config = await getConfig(client, guildId);
 
             if (sub === 'create') {
@@ -163,3 +176,183 @@ export default {
         }
     },
 };
+
+// ---------------------------------------------------------------------------
+// Control panel
+// ---------------------------------------------------------------------------
+
+async function openPanel(interaction) {
+    const client = interaction.client;
+    const guildId = interaction.guildId;
+    const ownerId = interaction.user.id;
+    const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const id = (n) => `dmapp-p-${sid}-${n}`;
+    let selected = null;
+    let confirming = false;
+
+    const view = async () => {
+        const config = await getConfig(client, guildId);
+        const slugs = Object.keys(config.apps);
+        if (!slugs.includes(selected)) selected = slugs[0] ?? null;
+        const app = selected ? config.apps[selected] : null;
+
+        const embed = new RichEmbed()
+            .setColor(GOLD)
+            .setTitle('📨 Application panel')
+            .setDescription(slugs.length
+                ? 'Pick an application in the menu, then use the buttons. People apply by DMing the bot `?name`.'
+                : 'You have no applications yet. Press **➕ New application** to make your first one.')
+            .addFields({ name: '📣 Log channel', value: config.logChannelId ? `<#${config.logChannelId}>` : '⚠️ Not set. Pick one in the last menu.', inline: true },
+                { name: '🔁 Re-apply after', value: `${REAPPLY_HOURS} hours`, inline: true });
+        if (app) {
+            const questions = app.questions.map((q, i) => `**${i + 1}.** ${q.length > 150 ? `${q.slice(0, 147)}…` : q}`).join('\n') || '*No questions yet. Press ❓ Add questions.*';
+            embed.addFields(
+                { name: `${app.open === false ? '🔒' : '🟢'} ${app.title} — \`?${selected}\``, value: `${app.open === false ? 'Closed' : 'Open'} · ${app.questions.length} question${app.questions.length === 1 ? '' : 's'}`, inline: false },
+                { name: '❓ Questions', value: questions.slice(0, 1024), inline: false },
+            );
+        }
+        if (confirming) embed.addFields({ name: '⚠️ Delete this application?', value: `This deletes **${app?.title}** and its questions. Answers already sent stay in your log channel.` });
+
+        if (confirming) {
+            return { embeds: [embed], components: [new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId(id('confirm')).setLabel('Yes, delete it').setEmoji('🗑️').setStyle(ButtonStyle.Danger),
+                new ButtonBuilder().setCustomId(id('keep')).setLabel('Keep it').setEmoji('↩️').setStyle(ButtonStyle.Secondary),
+            )] };
+        }
+
+        const rows = [];
+        if (slugs.length) {
+            rows.push(new ActionRowBuilder().addComponents(
+                new StringSelectMenuBuilder().setCustomId(id('select')).setPlaceholder('Choose an application...').addOptions(slugs.slice(0, 25).map((slug) => ({
+                    label: config.apps[slug].title.slice(0, 100),
+                    description: `?${slug} · ${config.apps[slug].questions.length} questions · ${config.apps[slug].open === false ? 'Closed' : 'Open'}`.slice(0, 100),
+                    value: slug,
+                    emoji: config.apps[slug].open === false ? '🔒' : '🟢',
+                    default: slug === selected,
+                }))),
+            ));
+        }
+        const none = !app;
+        rows.push(new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId(id('new')).setLabel('New application').setEmoji('➕').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId(id('add')).setLabel('Add questions').setEmoji('❓').setStyle(ButtonStyle.Primary).setDisabled(none),
+            new ButtonBuilder().setCustomId(id('remove')).setLabel('Remove question').setEmoji('➖').setStyle(ButtonStyle.Secondary).setDisabled(none || !app.questions.length),
+            new ButtonBuilder().setCustomId(id('toggle')).setLabel(app?.open === false ? 'Open it' : 'Close it').setEmoji(app?.open === false ? '🔓' : '🔒').setStyle(ButtonStyle.Secondary).setDisabled(none),
+            new ButtonBuilder().setCustomId(id('delete')).setLabel('Delete').setEmoji('🗑️').setStyle(ButtonStyle.Danger).setDisabled(none),
+        ));
+        rows.push(new ActionRowBuilder().addComponents(
+            new ChannelSelectMenuBuilder().setCustomId(id('log')).setPlaceholder('📣 Set the log channel...').setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+        ));
+        return { embeds: [embed], components: rows };
+    };
+
+    const response = await interaction.reply({ ...(await view()), flags: MessageFlags.Ephemeral, withResponse: true });
+    const message = response?.resource?.message ?? (await interaction.fetchReply());
+    const collector = message.createMessageComponentCollector({
+        filter: (i) => i.customId.startsWith(`dmapp-p-${sid}-`) && i.user.id === ownerId,
+        idle: 10 * 60_000,
+    });
+
+    const textInput = (customId, label, { style = TextInputStyle.Short, required = true, max = 100, placeholder } = {}) => {
+        const field = new TextInputBuilder().setCustomId(customId).setLabel(label).setStyle(style).setRequired(required).setMaxLength(max);
+        if (placeholder) field.setPlaceholder(placeholder);
+        return new ActionRowBuilder().addComponents(field);
+    };
+    const ask = async (i, modal) => {
+        await i.showModal(modal);
+        return i.awaitModalSubmit({ time: 10 * 60_000, filter: (m) => m.customId === modal.data.custom_id && m.user.id === ownerId }).catch(() => null);
+    };
+    const rid = () => `dmapp-m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+    collector.on('collect', async (i) => {
+        try {
+            const action = i.customId.slice(`dmapp-p-${sid}-`.length);
+
+            if (action === 'select') { selected = i.values[0]; confirming = false; return await i.update(await view()); }
+            if (action === 'log') {
+                const channelId = i.values[0];
+                const channel = i.guild.channels.cache.get(channelId);
+                const me = channel?.permissionsFor(i.guild.members.me);
+                if (!me?.has(PermissionFlagsBits.ViewChannel) || !me.has(PermissionFlagsBits.SendMessages) || !me.has(PermissionFlagsBits.EmbedLinks)) {
+                    return await i.reply({ embeds: [box('❌ I can\'t post there', `I need **View Channel**, **Send Messages** and **Embed Links** in <#${channelId}>.`, 0xed4245)], flags: MessageFlags.Ephemeral });
+                }
+                const config = await getConfig(client, guildId);
+                config.logChannelId = channelId;
+                await saveConfig(client, guildId, config);
+                return await i.update(await view());
+            }
+            if (action === 'toggle') {
+                const config = await getConfig(client, guildId);
+                if (config.apps[selected]) config.apps[selected].open = config.apps[selected].open === false;
+                await saveConfig(client, guildId, config);
+                return await i.update(await view());
+            }
+            if (action === 'delete') { confirming = true; return await i.update(await view()); }
+            if (action === 'keep') { confirming = false; return await i.update(await view()); }
+            if (action === 'confirm') {
+                const config = await getConfig(client, guildId);
+                delete config.apps[selected];
+                await saveConfig(client, guildId, config);
+                confirming = false;
+                selected = null;
+                return await i.update(await view());
+            }
+
+            if (action === 'new') {
+                const modal = new ModalBuilder().setCustomId(rid()).setTitle('New application').addComponents(
+                    textInput('name', 'Command word (letters and numbers)', { max: 20, placeholder: 'staffapply' }),
+                    textInput('title', 'Display name', { max: 60, placeholder: 'Staff Application' }),
+                );
+                const submit = await ask(i, modal);
+                if (!submit) return;
+                const slug = submit.fields.getTextInputValue('name').toLowerCase().replace(/[^a-z0-9]/g, '');
+                const title = submit.fields.getTextInputValue('title').trim();
+                const config = await getConfig(client, guildId);
+                if (slug.length < 2) return await submit.reply({ embeds: [box('❌ Bad name', 'Use letters and numbers only, like `staffapply`.', 0xed4245)], flags: MessageFlags.Ephemeral });
+                if (config.apps[slug]) return await submit.reply({ embeds: [box('❌ Already exists', `\`${slug}\` already exists.`, 0xed4245)], flags: MessageFlags.Ephemeral });
+                if (Object.keys(config.apps).length >= 25) return await submit.reply({ embeds: [box('❌ Too many', 'You can have up to 25 applications.', 0xed4245)], flags: MessageFlags.Ephemeral });
+                config.apps[slug] = { title, questions: [], open: true, createdAt: Date.now() };
+                await saveConfig(client, guildId, config);
+                selected = slug;
+                return await submit.update(await view());
+            }
+
+            if (action === 'add') {
+                const config = await getConfig(client, guildId);
+                const count = config.apps[selected]?.questions.length ?? 0;
+                const modal = new ModalBuilder().setCustomId(rid()).setTitle('Add questions').addComponents(
+                    ...[1, 2, 3, 4, 5].map((n) => textInput(`q${n}`, `Question ${count + n}${n === 1 ? '' : ' (optional)'}`, { style: TextInputStyle.Paragraph, required: n === 1, max: 1000 })),
+                );
+                const submit = await ask(i, modal);
+                if (!submit) return;
+                const fresh = await getConfig(client, guildId);
+                const added = [1, 2, 3, 4, 5].map((n) => submit.fields.getTextInputValue(`q${n}`)?.trim()).filter(Boolean);
+                if (fresh.apps[selected]) fresh.apps[selected].questions.push(...added);
+                await saveConfig(client, guildId, fresh);
+                return await submit.update(await view());
+            }
+
+            if (action === 'remove') {
+                const modal = new ModalBuilder().setCustomId(rid()).setTitle('Remove a question').addComponents(
+                    textInput('number', 'Question number to remove', { max: 3, placeholder: '1' }),
+                );
+                const submit = await ask(i, modal);
+                if (!submit) return;
+                const number = Number.parseInt(submit.fields.getTextInputValue('number'), 10);
+                const config = await getConfig(client, guildId);
+                const app = config.apps[selected];
+                if (!app || !Number.isInteger(number) || number < 1 || number > app.questions.length) {
+                    return await submit.reply({ embeds: [box('❌ No such question', `Type a number from 1 to ${app?.questions.length ?? 0}.`, 0xed4245)], flags: MessageFlags.Ephemeral });
+                }
+                app.questions.splice(number - 1, 1);
+                await saveConfig(client, guildId, config);
+                return await submit.update(await view());
+            }
+        } catch (error) {
+            if (error?.code === 10062 || error?.code === 40060) return;
+            logger.error('[Applications] panel action failed:', error);
+        }
+    });
+
+    collector.on('end', () => { interaction.editReply({ components: [] }).catch(() => {}); });
+}
