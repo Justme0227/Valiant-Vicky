@@ -1,5 +1,5 @@
 ﻿import 'dotenv/config';
-import { Client, Collection, GatewayIntentBits } from 'discord.js';
+import { Client, Collection, GatewayIntentBits, Partials } from 'discord.js';
 import { REST } from '@discordjs/rest';
 import express from 'express';
 import cron from 'node-cron';
@@ -35,6 +35,8 @@ class TitanBot extends Client {
 
         GatewayIntentBits.GuildBans,                    
       ],
+      // Needed so the bot can receive DMs (applications)
+      partials: [Partials.Channel],
     });
 
     this.config = config;

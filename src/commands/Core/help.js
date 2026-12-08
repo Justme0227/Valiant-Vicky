@@ -35,7 +35,7 @@ const COMMAND_EMOJI = {
     autorole: '🏷️', goodbye: '👋', greet: '🎉', welcome: '👋',
     ban: '🔨', cases: '📂', dm: '✉️', kick: '👢', lock: '🔐', massban: '🔨', masskick: '👢', purge: '🧽', say: '💬',
     strike: '⚠️', timeout: '⏳', unban: '🕊️', unlock: '🔓', untimeout: '🔊', usernotes: '🗒️', warn: '⚠️', warnings: '📋',
-    'app-admin': '📬', apply: '📝',
+    'app-admin': '📬', dmapp: '📨', apply: '📝',
 };
 
 // Pretty names + icons for the command folders. Anything not listed still shows up.
