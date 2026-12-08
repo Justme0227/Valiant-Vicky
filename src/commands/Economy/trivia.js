@@ -4,7 +4,7 @@ import { COIN, COLORS, coinEmbed, endGame, fmt, gameBlocker, getUser, startGame,
 import { DIFFICULTIES, pickQuestion } from '../../utils/triviaQuestions.js';
 
 const ANSWER_SECONDS = 30;
-const COOLDOWN_SECONDS = 45;   // wait this long between trivia questions
+const COOLDOWN_SECONDS = 30;   // wait this long between trivia questions
 const lastTrivia = new Map();  // userId -> when they last started a question
 
 // Daily cap: you can earn at most DAILY_CAP_COINS from each difficulty per 24 hours.
