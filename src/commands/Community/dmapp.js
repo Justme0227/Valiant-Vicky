@@ -42,6 +42,11 @@ export default {
             .setName('toggle')
             .setDescription('Open or close an application')
             .addStringOption(nameOption))
+        .addSubcommand((s) => s
+            .setName('role')
+            .setDescription('Role given automatically when you accept this application (leave empty to remove)')
+            .addStringOption(nameOption)
+            .addRoleOption((o) => o.setName('role').setDescription('The role to give')))
         .addSubcommand((s) => s.setName('delete').setDescription('Delete an application').addStringOption(nameOption))
         .addSubcommand((s) => s
             .setName('logchannel')
@@ -104,7 +109,7 @@ export default {
 
             if (sub === 'list') {
                 const entries = Object.entries(config.apps);
-                const lines = entries.map(([slug, app]) => `${app.open === false ? '🔒' : '🟢'} \`?${slug}\` — **${app.title}** · ${app.questions.length} question${app.questions.length === 1 ? '' : 's'}`);
+                const lines = entries.map(([slug, app]) => `${app.open === false ? '🔒' : '🟢'} \`?${slug}\` — **${app.title}** · ${app.questions.length} question${app.questions.length === 1 ? '' : 's'}${app.roleId ? ` · 🎖️ <@&${app.roleId}>` : ''}`);
                 return await say('📨 Applications', `${lines.join('\n') || 'None yet. Create one with `/dmapp create`.'}\n\n📣 Log channel: ${config.logChannelId ? `<#${config.logChannelId}>` : '**not set** (use `/dmapp logchannel`)'}\n🔁 People can re-apply after ${REAPPLY_HOURS} hours.`, 0x5865f2);
             }
 
@@ -130,6 +135,26 @@ export default {
                 app.open = app.open === false;
                 await saveConfig(client, guildId, config);
                 return await say(app.open ? '🟢 Application opened' : '🔒 Application closed', `**${app.title}** is now ${app.open ? 'open' : 'closed'}.`, app.open ? 0x57f287 : 0xfee75c);
+            }
+
+            if (sub === 'role') {
+                const role = interaction.options.getRole('role');
+                if (!role) {
+                    delete app.roleId;
+                    await saveConfig(client, guildId, config);
+                    return await say('🎖️ Role removed', `Accepting **${app.title}** applications won't give a role anymore.`, 0x57f287);
+                }
+                const me = interaction.guild.members.me;
+                const problem = role.managed || role.id === interaction.guildId
+                    ? 'That role can\'t be given to members.'
+                    : !me.permissions.has(PermissionFlagsBits.ManageRoles)
+                        ? 'I need the **Manage Roles** permission first.'
+                        : role.position >= me.roles.highest.position
+                            ? `${role} is above my highest role. Move my role higher in Server Settings → Roles.`
+                            : null;
+                app.roleId = role.id;
+                await saveConfig(client, guildId, config);
+                return await say('🎖️ Role saved', `When you accept a **${app.title}** application, ${role} is picked automatically (you can still change it on the Accept button).${problem ? `\n\n⚠️ ${problem}` : ''}`, problem ? 0xfee75c : 0x57f287);
             }
 
             if (sub === 'delete') {

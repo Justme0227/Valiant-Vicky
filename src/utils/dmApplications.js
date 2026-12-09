@@ -1,4 +1,14 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    MessageFlags,
+    ModalBuilder,
+    PermissionFlagsBits,
+    RoleSelectMenuBuilder,
+    TextInputBuilder,
+    TextInputStyle,
+} from 'discord.js';
 import { RichEmbed } from './richEmbed.js';
 import { logger } from './logger.js';
 
@@ -29,6 +39,20 @@ export async function getConfig(client, guildId) {
 
 export async function saveConfig(client, guildId, config) {
     await client.db.set(configKey(guildId), config);
+}
+
+/** The buttons under an application in the staff log. After a decision only "View answers" is left. */
+export function reviewRow(subId, decided = false) {
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`dmapp-view-${subId}`).setLabel('View answers').setEmoji('👀').setStyle(ButtonStyle.Primary),
+    );
+    if (!decided) {
+        row.addComponents(
+            new ButtonBuilder().setCustomId(`dmapp-accept-${subId}`).setLabel('Accept').setEmoji('✅').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId(`dmapp-decline-${subId}`).setLabel('Decline').setEmoji('❌').setStyle(ButtonStyle.Danger),
+        );
+    }
+    return row;
 }
 
 // ---------------------------------------------------------------- DM flow
@@ -158,9 +182,7 @@ async function runApplication(client, user, { guild, config, slug, app }) {
             .setTimestamp();
         await channel.send({
             embeds: [logEmbed],
-            components: [new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId(`dmapp-view-${subId}`).setLabel('View answers').setEmoji('👀').setStyle(ButtonStyle.Primary),
-            )],
+            components: [reviewRow(subId)],
             allowedMentions: { parse: [] },
         });
 
@@ -209,4 +231,202 @@ export async function viewAnswers(interaction) {
     for (let i = 10; i < embeds.length; i += 10) {
         await interaction.followUp({ embeds: embeds.slice(i, i + 10), ...ephemeral, allowedMentions: { parse: [] } });
     }
+}
+
+
+// ---------------------------------------------------------------- accepting / declining (staff)
+
+const REVIEW_WAIT_MS = 5 * 60_000;
+const reviewing = new Set(); // applications being decided right now (stops double clicks)
+const hidden = { flags: MessageFlags.Ephemeral };
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+async function loadForReview(interaction, prefix) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        await interaction.reply({ embeds: [box('🔒 Staff only', 'Only staff can accept or decline applications.', RED)], ...hidden });
+        return null;
+    }
+    const subId = interaction.customId.slice(prefix.length);
+    const submission = await interaction.client.db.get(subKey(subId)).catch(() => null);
+    if (!submission) {
+        await interaction.reply({ embeds: [box('❌ Not found', 'That application is no longer saved.', RED)], ...hidden });
+        return null;
+    }
+    if (submission.status) {
+        await interaction.reply({ embeds: [box('ℹ️ Already answered', `This application was already **${submission.status}** by <@${submission.reviewerId}>.`, YELLOW)], ...hidden, allowedMentions: { parse: [] } });
+        return null;
+    }
+    return submission;
+}
+
+/** Shows the modal and waits for it. Returns the submitted modal (or null if staff ignored it). */
+async function askMessage(trigger, { title, label, placeholder, required }) {
+    const modalId = `dmapp-m-${newId()}`;
+    const modal = new ModalBuilder().setCustomId(modalId).setTitle(title).addComponents(
+        new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+                .setCustomId('text')
+                .setLabel(label)
+                .setPlaceholder(placeholder)
+                .setStyle(TextInputStyle.Paragraph)
+                .setRequired(required)
+                .setMaxLength(1000),
+        ),
+    );
+    await trigger.showModal(modal);
+    return trigger.awaitModalSubmit({
+        time: REVIEW_WAIT_MS,
+        filter: (i) => i.customId === modalId && i.user.id === trigger.user.id,
+    }).catch(() => null);
+}
+
+/** Saves the decision, gives the role, DMs the applicant and updates the log post. */
+async function decide({ button, submit, subId, accepted, text, roleId }) {
+    const client = button.client;
+    if (reviewing.has(subId)) {
+        return submit.reply({ embeds: [box('⏳ One moment', 'Someone is already answering this application.', YELLOW)], ...hidden });
+    }
+    reviewing.add(subId);
+    try {
+        const submission = await client.db.get(subKey(subId)).catch(() => null);
+        if (!submission) return await submit.reply({ embeds: [box('❌ Not found', 'That application is no longer saved.', RED)], ...hidden });
+        if (submission.status) {
+            return await submit.reply({ embeds: [box('ℹ️ Already answered', `This application was already **${submission.status}**.`, YELLOW)], ...hidden });
+        }
+        await submit.deferReply(hidden);
+
+        const guild = button.guild;
+        const notes = [];
+        let givenRole = null;
+
+        if (accepted && roleId) {
+            const role = guild.roles.cache.get(roleId) ?? await guild.roles.fetch(roleId).catch(() => null);
+            const me = guild.members.me;
+            const member = await guild.members.fetch(submission.userId).catch(() => null);
+            if (!role) notes.push('⚠️ That role no longer exists, so no role was given.');
+            else if (!member) notes.push('⚠️ They are no longer in the server, so no role was given.');
+            else if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) notes.push('⚠️ I need the **Manage Roles** permission to give roles.');
+            else if (role.managed || role.id === guild.id || role.position >= me.roles.highest.position) notes.push(`⚠️ I can't give ${role} (it's above my highest role). Move my role higher in Server Settings → Roles.`);
+            else {
+                try {
+                    await member.roles.add(role, `Application "${submission.title}" accepted by ${button.user.tag ?? button.user.username}`);
+                    givenRole = role;
+                } catch (error) {
+                    logger.error('[Applications] giving role failed:', error);
+                    notes.push(`⚠️ Discord wouldn't let me give ${role}.`);
+                }
+            }
+        }
+
+        // Message to the applicant
+        const message = text || (accepted ? 'Congratulations! Your application was accepted.' : 'Unfortunately your application was not accepted this time.');
+        const dm = new RichEmbed()
+            .setColor(GOLD)
+            .setTitle(accepted ? '🎉 Application accepted!' : '❌ Application declined')
+            .setDescription(message)
+            .addFields(
+                { name: '📋 Application', value: submission.title, inline: true },
+                { name: '🏠 Server', value: guild.name, inline: true },
+                ...(givenRole ? [{ name: '🎖️ Role', value: givenRole.name, inline: true }] : []),
+            )
+            .setTimestamp();
+        const applicant = await client.users.fetch(submission.userId).catch(() => null);
+        const delivered = applicant ? await applicant.send({ embeds: [dm] }).then(() => true).catch(() => false) : false;
+        if (!delivered) notes.push('⚠️ I couldn\'t DM them (their DMs are closed), so they didn\'t get the message.');
+
+        // Save
+        submission.status = accepted ? 'accepted' : 'declined';
+        submission.reviewerId = button.user.id;
+        submission.reviewedAt = Date.now();
+        submission.reply = message;
+        submission.roleId = givenRole?.id ?? null;
+        await client.db.set(subKey(subId), submission);
+
+        // Update the log post
+        const old = button.message.embeds[0];
+        const updated = (old ? new RichEmbed(old.toJSON()) : new RichEmbed())
+            .setColor(accepted ? 0x57f287 : 0xed4245)
+            .setTitle(`${accepted ? '✅ Accepted' : '❌ Declined'} — ${submission.title}`)
+            .addFields(
+                { name: accepted ? '✅ Accepted by' : '❌ Declined by', value: `${button.user} · <t:${Math.floor(Date.now() / 1000)}:R>`, inline: false },
+                ...(givenRole ? [{ name: '🎖️ Role given', value: `${givenRole}`, inline: true }] : []),
+                { name: accepted ? '💬 Message sent' : '📝 Reason', value: message.slice(0, 1000), inline: false },
+            );
+        await button.message.edit({ embeds: [updated], components: [reviewRow(subId, true)], allowedMentions: { parse: [] } }).catch((e) => logger.error('[Applications] log edit failed:', e));
+
+        const summary = [
+            `${accepted ? 'Accepted' : 'Declined'} **${submission.tag}**'s ${submission.title} application.`,
+            givenRole ? `🎖️ Gave them ${givenRole}.` : null,
+            delivered ? '📨 They got your message in their DMs.' : null,
+            ...notes,
+        ].filter(Boolean).join('\n');
+        await submit.editReply({ embeds: [box(accepted ? '✅ Done' : '❌ Done', summary, GOLD)], allowedMentions: { parse: [] } });
+    } finally {
+        reviewing.delete(subId);
+    }
+}
+
+export async function startDecline(interaction) {
+    const submission = await loadForReview(interaction, 'dmapp-decline-');
+    if (!submission) return;
+    const submit = await askMessage(interaction, {
+        title: 'Decline application',
+        label: 'Reason (sent to the applicant)',
+        placeholder: 'Tell them why, for example: we need more activity first.',
+        required: true,
+    });
+    if (!submit) return;
+    await decide({ button: interaction, submit, subId: submission.id, accepted: false, text: submit.fields.getTextInputValue('text').trim() });
+}
+
+export async function startAccept(interaction) {
+    const submission = await loadForReview(interaction, 'dmapp-accept-');
+    if (!submission) return;
+
+    // The role saved on the application (/dmapp role) is already picked; staff can change it or remove it.
+    const config = await getConfig(interaction.client, interaction.guildId);
+    let roleId = config.apps[submission.slug]?.roleId ?? null;
+    if (roleId && !interaction.guild.roles.cache.has(roleId)) roleId = null;
+
+    const sid = newId();
+    const select = new RoleSelectMenuBuilder()
+        .setCustomId(`dmapp-ar-${sid}-role`)
+        .setPlaceholder('Role to give (optional)')
+        .setMinValues(0)
+        .setMaxValues(1);
+    if (roleId) select.setDefaultRoles(roleId);
+    const go = new ButtonBuilder().setCustomId(`dmapp-ar-${sid}-go`).setLabel('Continue').setEmoji('✅').setStyle(ButtonStyle.Success);
+
+    const response = await interaction.reply({
+        embeds: [box('✅ Accept application', `Accepting **${submission.tag}**'s **${submission.title}** application.\n\n🎖️ Choose the role they should get (or clear it for no role), then press **Continue** to write your message to them.`, GOLD)],
+        components: [new ActionRowBuilder().addComponents(select), new ActionRowBuilder().addComponents(go)],
+        withResponse: true,
+        ...hidden,
+    });
+    const picker = response.resource.message;
+    const collector = picker.createMessageComponentCollector({ time: REVIEW_WAIT_MS, filter: (i) => i.user.id === interaction.user.id });
+
+    collector.on('collect', async (i) => {
+        try {
+            if (i.isRoleSelectMenu()) {
+                roleId = i.values[0] ?? null;
+                return await i.deferUpdate();
+            }
+            collector.stop('continue');
+            const submit = await askMessage(i, {
+                title: 'Accept application',
+                label: 'Message to the applicant (optional)',
+                placeholder: 'Leave empty for a default congratulations message.',
+                required: false,
+            });
+            if (!submit) return;
+            await decide({ button: interaction, submit, subId: submission.id, accepted: true, text: submit.fields.getTextInputValue('text').trim(), roleId });
+            interaction.deleteReply().catch(() => {});
+        } catch (error) {
+            if (![10062, 40060].includes(error.code)) logger.error('[Applications] accept failed:', error);
+        }
+    });
+    collector.on('end', (_c, reason) => {
+        if (reason === 'time') interaction.deleteReply().catch(() => {});
+    });
 }
