@@ -61,7 +61,8 @@ export default {
             .setName('settings')
             .setDescription('Turn auto-strikes on/off and pick a log channel')
             .addBooleanOption(o => o.setName('auto_detect').setDescription('Automatically strike slurs/discrimination (default: on)'))
-            .addChannelOption(o => o.setName('log_channel').setDescription('Where strikes are logged').addChannelTypes(ChannelType.GuildText)))
+            .addChannelOption(o => o.setName('log_channel').setDescription('Where strikes are logged').addChannelTypes(ChannelType.GuildText))
+            .addChannelOption(o => o.setName('ignore_channel').setDescription('Turn auto-strikes off (or back on) in this channel')))
         .addSubcommand(s => s
             .setName('word-add')
             .setDescription('Block an extra word or phrase')
@@ -136,7 +137,7 @@ export default {
                 const user = interaction.options.getUser('user');
                 const data = await getStrikes(client, guild.id, user.id);
                 const history = data.history.slice(-10).reverse()
-                    .map(h => `<t:${Math.floor(h.at / 1000)}:R> **${h.from} → ${h.to}** · ${h.reason} · *${String(h.by).split(' (')[0]}*`)
+                    .map(h => `<t:${Math.floor(h.at / 1000)}:R> **${h.from} → ${h.to}** · ${h.reason}${h.content ? `\n> 💬 ${h.content.replace(/\n/g, ' ').slice(0, 100)}` : ''} · *${String(h.by).split(' (')[0]}*`)
                     .join('\n');
                 const embed = new RichEmbed()
                     .setColor(data.level >= 5 ? 0xed4245 : data.level ? 0xfee75c : 0x57f287)
@@ -155,10 +156,18 @@ export default {
                 const channel = interaction.options.getChannel('log_channel');
                 if (auto !== null) settings.enabled = auto;
                 if (channel) settings.logChannelId = channel.id;
+                const ignore = interaction.options.getChannel('ignore_channel');
+                let toggled = '';
+                if (ignore) {
+                    const list = new Set(settings.ignoredChannels ?? []);
+                    if (list.delete(ignore.id)) toggled = `✅ Auto-strikes are **back on** in ${ignore}.`; else { list.add(ignore.id); toggled = `🔕 Auto-strikes are now **off** in ${ignore}.`; }
+                    settings.ignoredChannels = [...list];
+                }
                 await saveStrikeSettings(client, guild.id, settings);
-                return interaction.editReply(note('⚙️ Settings saved', 'Your strike settings were updated.', GREEN, [
+                return interaction.editReply(note('⚙️ Settings saved', toggled || 'Your strike settings were updated.', GREEN, [
                     { name: '🤖 Auto-detect', value: settings.enabled ? '✅ On' : '⛔ Off', inline: true },
                     { name: '📣 Log channel', value: settings.logChannelId ? `<#${settings.logChannelId}>` : 'Not set', inline: true },
+                    { name: '🔕 Auto-strikes off in', value: settings.ignoredChannels?.length ? settings.ignoredChannels.map((id) => `<#${id}>`).join(', ') : 'No channels', inline: false },
                 ]));
             }
 

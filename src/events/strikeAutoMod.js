@@ -18,6 +18,8 @@ export default {
             const settings = await getStrikeSettings(message.client, message.guild.id);
             if (!settings.enabled) return;
             if (message.member?.permissions?.has(PermissionFlagsBits.Administrator)) return;
+            const here = [message.channelId, message.channel?.parentId].filter(Boolean);
+            if (settings.ignoredChannels?.some((id) => here.includes(id))) return; // auto-strikes are off in this channel
 
             const author = message.author;
             const repliedTo = message.mentions?.repliedUser;
@@ -38,6 +40,8 @@ export default {
                 reason: `${offense.reason} (auto-detected in #${message.channel?.name ?? 'unknown'})`,
                 by: 'AutoMod',
                 auto: true,
+                content: message.content,
+                channelId: message.channelId,
             });
             if (result.skipped) return;
 

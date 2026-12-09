@@ -35,6 +35,9 @@ export const STRIKE_LEVELS = {
     7: { name: 'Permanent Ban', punishment: 'Permanent ban', ms: 0, ban: true },
 };
 
+/** Channels where auto-strikes are OFF until you change it with /strike settings ignore_channel. */
+const DEFAULT_IGNORED_CHANNELS = ['1576266505094434957'];
+
 /** If someone breaks the rules again within this time, the message is deleted but no extra strike is added (stops instant spam-to-ban). */
 const STRIKE_GRACE_MS = 10_000;
 
@@ -219,6 +222,7 @@ export async function getStrikeSettings(client, guildId) {
         enabled: data.enabled !== false,
         logChannelId: data.logChannelId || null,
         words: Array.isArray(data.words) ? data.words : [],
+        ignoredChannels: Array.isArray(data.ignoredChannels) ? data.ignoredChannels : DEFAULT_IGNORED_CHANNELS,
     };
     settingsCache.set(guildId, { at: Date.now(), value });
     return value;
@@ -251,7 +255,7 @@ export function formatDuration(ms) {
  * @param {boolean} [p.auto=false]  auto-mod strike (uses the grace period)
  * @returns {Promise<{ skipped?: boolean, level: number, previous: number, outcome: string }>}
  */
-export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by, punish = true, auto = false }) {
+export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by, punish = true, auto = false, content = null, channelId = null }) {
     const client = guild.client;
     const data = await getStrikes(client, guild.id, user.id);
     const previous = data.level;
@@ -263,7 +267,7 @@ export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by
     const level = Math.min(MAX_STRIKE, Math.max(previous + add, atLeast));
     data.level = level;
     data.lastAt = Date.now();
-    data.history.push({ at: Date.now(), from: previous, to: level, reason, by });
+    data.history.push({ at: Date.now(), from: previous, to: level, reason, by, ...(content ? { content: content.slice(0, 300) } : {}), ...(channelId ? { channelId } : {}) });
     await saveStrikes(client, guild.id, user.id, data);
 
     const info = STRIKE_LEVELS[level];
@@ -276,6 +280,7 @@ export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by
             .setTitle(`⚠️ You received Strike ${level} in ${guild.name}`)
             .addFields(
                 { name: '📝 Reason', value: reason.slice(0, 1024) },
+                ...(content ? [{ name: '💬 What you said', value: `\`\`\`${content.replace(/`/g, '\'').slice(0, 500)}\`\`\`` }] : []),
                 { name: '🔨 Punishment', value: outcome },
                 { name: '🔢 Your strikes', value: `${level} / ${MAX_STRIKE}` },
             )
@@ -298,11 +303,11 @@ export async function giveStrike({ guild, user, add = 1, atLeast = 0, reason, by
         }
     }
 
-    await logStrike(guild, { user, previous, level, reason, by, outcome });
+    await logStrike(guild, { user, previous, level, reason, by, outcome, content, channelId });
     return { level, previous, outcome };
 }
 
-export async function logStrike(guild, { user, previous, level, reason, by, outcome, title }) {
+export async function logStrike(guild, { user, previous, level, reason, by, outcome, title, content = null, channelId = null }) {
     try {
         const settings = await getStrikeSettings(guild.client, guild.id);
         if (!settings.logChannelId) return;
@@ -317,6 +322,8 @@ export async function logStrike(guild, { user, previous, level, reason, by, outc
                     { name: '👤 User', value: `${user} (${user.id})`, inline: true },
                     { name: '🛡️ By', value: String(by).slice(0, 1024), inline: true },
                     { name: '📝 Reason', value: String(reason || 'No reason').slice(0, 1024) },
+                    ...(channelId ? [{ name: '📍 Channel', value: `<#${channelId}>`, inline: true }] : []),
+                    ...(content ? [{ name: '💬 What they said', value: `\`\`\`${content.replace(/`/g, '\'').slice(0, 900)}\`\`\`` }] : []),
                     ...(outcome ? [{ name: '🔨 Punishment', value: outcome.slice(0, 1024) }] : []),
                 )
                 .setTimestamp()],
