@@ -3,7 +3,7 @@ import { logger } from '../../utils/logger.js';
 import { COIN, COLORS, coinEmbed, ephemeral, fmt, updateUser } from '../../utils/coins.js';
 
 // ---- Settings (edit these) ----
-const COOLDOWN_MINUTES = 5;    // wait between shifts
+const COOLDOWN_MINUTES = 1;    // wait between shifts
 const DAILY_CAP = 1500;        // the most coins /work can give per 24 hours
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -27,7 +27,7 @@ export default {
     slashOnly: true,
     data: new SlashCommandBuilder()
         .setName('work')
-        .setDescription(`Do a shift for free coins (every ${COOLDOWN_MINUTES} minutes, up to ${DAILY_CAP} a day)`)
+        .setDescription(`Do a shift for free coins (every minute, up to ${DAILY_CAP} a day)`)
         .setDMPermission(false),
 
     async execute(interaction) {

@@ -9,6 +9,8 @@ import blackjackCommand from '../commands/Economy/blackjack.js';
 import statsCommand from '../commands/Economy/gamblingstats.js';
 import dailyCommand from '../commands/Economy/daily.js';
 import workCommand from '../commands/Economy/work.js';
+import slotsCommand from '../commands/Economy/slots.js';
+import payCommand from '../commands/Economy/pay.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
 import helpCommand from '../commands/Core/help.js';
@@ -27,7 +29,8 @@ const HELP = [
     '`?trivia [easy/medium/hard/extreme/demon]` · trivia',
     '`?daily` · free coins every day · `?work` · do a shift for coins',
     '`?memory` · memory game',
-    '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack',
+    '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack · `?slots <amount>` · slots',
+    '`?pay @user <amount>` (`?give`) · give coins to someone',
     '`?stats [@user]` · gambling stats',
     '`?shop` · shop · `?inv` · inventory',
     '`?nick <new name>` · change nickname (needs the pass)',
@@ -70,6 +73,20 @@ const ROUTES = {
         build: async (a) => ({ amount: a[0] ?? '', _needs: ['amount'] }),
         usage: '`?bj <amount>`, for example `?bj 500` or `?bj all`',
     },
+    slots: {
+        command: slotsCommand,
+        build: async (a) => ({ amount: a[0] ?? '', _needs: ['amount'] }),
+        usage: '`?slots <amount>`, for example `?slots 100` or `?slots all`',
+    },
+    pay: {
+        command: payCommand,
+        build: async (a, ctx) => {
+            const userWord = a.find((w) => idFromMention(w));
+            const amount = a.find((w) => w !== userWord);
+            return { user: await ctx.user(userWord), amount: amount ?? '', _needs: ['user', 'amount'] };
+        },
+        usage: '`?pay @user <amount>`, for example `?pay @Sephel 500`',
+    },
     stats: { command: statsCommand, build: async (a, ctx) => ({ user: await ctx.user(a[0]) }) },
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
     inv: { command: inventoryCommand, build: async () => ({}) },
@@ -101,6 +118,8 @@ const ALIASES = {
     work: 'work', shift: 'work',
     mines: 'mines', mine: 'mines',
     bj: 'bj', blackjack: 'bj',
+    slots: 'slots', slot: 'slots', spin: 'slots',
+    pay: 'pay', give: 'pay', send: 'pay', transfer: 'pay',
     stats: 'stats', gamblingstats: 'stats', gstats: 'stats',
     shop: 'shop', store: 'shop',
     inv: 'inv', inventory: 'inv', bag: 'inv',
