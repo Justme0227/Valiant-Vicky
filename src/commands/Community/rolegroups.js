@@ -44,7 +44,7 @@ async function openPanel(interaction) {
     const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
     const id = (n) => `rg-${sid}-${n}`;
     let page = 0;
-    let selected = null;
+    let selected = new Set(); // the child roles picked (can be several, even across pages)
     let note = '';
 
     const orderedRoles = async () => {
@@ -62,12 +62,12 @@ async function openPanel(interaction) {
         const pages = Math.max(1, Math.ceil(roles.length / PAGE_SIZE));
         page = Math.min(Math.max(page, 0), pages - 1);
         const slice = roles.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-        if (selected && !roles.some((r) => r.id === selected)) selected = null;
+        for (const sel of [...selected]) if (!roles.some((r) => r.id === sel)) selected.delete(sel);
 
         const lines = slice.map((role, i) => {
             const n = page * PAGE_SIZE + i + 1;
             const parents = (groups[role.id] ?? []).filter((p) => guild.roles.cache.has(p));
-            const mark = role.id === selected ? '👉 ' : '';
+            const mark = selected.has(role.id) ? '👉 ' : '';
             const parentTag = parentIds.has(role.id) ? ' 📁' : '';
             const warn = parentIds.has(role.id) && !canManageRole(guild, role) ? ' ⚠️' : '';
             return `${mark}\`${String(n).padStart(2, '0')}\` ${role}${parentTag}${warn}${parents.length ? `\n      ↳ 🔗 ${parents.map((p) => `<@&${p}>`).join(' ')}` : ''}`;
@@ -77,7 +77,7 @@ async function openPanel(interaction) {
             .setColor(GOLD)
             .setTitle('🧩 Role groups')
             .setDescription([
-                'Your roles, **in server order** (top = highest). Pick a role below, then choose up to **2 parent roles** for it.',
+                'Your roles, **in server order** (top = highest). Pick **one or more** roles below, then choose up to **2 parent roles** for all of them.',
                 'Anyone who has that role automatically gets its parents, and loses a parent when they have none of its child roles left.',
                 '',
                 lines.join('\n') || 'No roles found.',
@@ -89,30 +89,34 @@ async function openPanel(interaction) {
 
         const roleMenu = new StringSelectMenuBuilder()
             .setCustomId(id('role'))
-            .setPlaceholder('1️⃣ Pick a role to give parents to')
+            .setPlaceholder(selected.size ? `1️⃣ ${selected.size} role${selected.size === 1 ? '' : 's'} selected (pick more)` : '1️⃣ Pick the child roles (you can pick several)')
+            .setMinValues(1)
+            .setMaxValues(Math.max(1, slice.length))
             .addOptions(slice.map((role) => {
                 const parents = (groups[role.id] ?? []).map((p) => guild.roles.cache.get(p)?.name).filter(Boolean);
                 return {
                     label: role.name.slice(0, 100),
                     value: role.id,
                     description: parents.length ? `Parents: ${parents.join(', ')}`.slice(0, 100) : 'No parents',
-                    default: role.id === selected,
+                    default: selected.has(role.id),
                 };
             }));
 
         const parentMenu = new RoleSelectMenuBuilder()
             .setCustomId(id('parents'))
-            .setPlaceholder(selected ? `2️⃣ Parents of ${guild.roles.cache.get(selected)?.name ?? 'role'} (up to ${MAX_PARENTS}, clear = none)`.slice(0, 150) : '2️⃣ Pick a role above first')
+            .setPlaceholder(selected.size ? `2️⃣ Parents for the ${selected.size} selected role${selected.size === 1 ? '' : 's'} (up to ${MAX_PARENTS}, clear = none)` : '2️⃣ Pick roles above first')
             .setMinValues(0)
             .setMaxValues(MAX_PARENTS)
-            .setDisabled(!selected);
-        const current = (groups[selected] ?? []).filter((p) => guild.roles.cache.has(p));
-        if (selected && current.length) parentMenu.setDefaultRoles(...current);
+            .setDisabled(!selected.size);
+        // Show the current parents only when all selected roles share the same ones
+        const sets = [...selected].map((c) => (groups[c] ?? []).filter((p) => guild.roles.cache.has(p)).sort().join(','));
+        if (selected.size && sets.every((x) => x === sets[0]) && sets[0]) parentMenu.setDefaultRoles(...sets[0].split(','));
 
         const buttons = new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId(id('prev')).setLabel('Prev').setEmoji('◀️').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
             new ButtonBuilder().setCustomId(id('next')).setLabel('Next').setEmoji('▶️').setStyle(ButtonStyle.Secondary).setDisabled(page >= pages - 1),
             new ButtonBuilder().setCustomId(id('sync')).setLabel('Sync members').setEmoji('🔄').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId(id('clear')).setLabel('Clear picks').setEmoji('🧹').setStyle(ButtonStyle.Secondary).setDisabled(!selected.size),
             new ButtonBuilder().setCustomId(id('done')).setLabel('Close').setEmoji('✖️').setStyle(ButtonStyle.Secondary),
         );
 
@@ -136,22 +140,33 @@ async function openPanel(interaction) {
             const action = i.customId.slice(`rg-${sid}-`.length);
             note = '';
 
-            if (action === 'role') selected = i.values[0];
+            if (action === 'role') {
+                // Keep picks from other pages, replace the picks of this page
+                const onPage = new Set((await orderedRoles()).slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((r) => r.id));
+                for (const sel of [...selected]) if (onPage.has(sel)) selected.delete(sel);
+                i.values.forEach((v) => selected.add(v));
+            } else if (action === 'clear') selected.clear();
             else if (action === 'prev') page -= 1;
             else if (action === 'next') page += 1;
             else if (action === 'done') { collector.stop('done'); return await i.update({ content: '✅ Closed.', embeds: [], components: [] }); }
             else if (action === 'parents') {
                 const groups = await getGroups(client, guild.id);
-                const picked = i.values.filter((p) => p !== selected);
-                const selfPicked = i.values.includes(selected);
-                if (picked.length) groups[selected] = picked.slice(0, MAX_PARENTS);
-                else delete groups[selected];
+                const children = [...selected];
+                const picked = i.values.slice(0, MAX_PARENTS);
+                let skipped = false;
+                for (const child of children) {
+                    const parents = picked.filter((p) => p !== child);
+                    if (parents.length !== picked.length) skipped = true;
+                    if (parents.length) groups[child] = parents;
+                    else delete groups[child];
+                }
                 await saveGroups(client, guild.id, groups);
+                const who = children.length === 1 ? `<@&${children[0]}>` : `**${children.length} roles**`;
                 const bad = picked.map((p) => guild.roles.cache.get(p)).filter((r) => !canManageRole(guild, r));
                 note = picked.length
-                    ? `✅ Saved: <@&${selected}> → ${picked.map((p) => `<@&${p}>`).join(' ')}. Press **Sync members** to apply it to everyone now.`
-                    : `🧹 Removed the parents of <@&${selected}>.`;
-                if (selfPicked) note += '\n⚠️ A role can\'t be its own parent, so I skipped that.';
+                    ? `✅ Saved: ${who} → ${picked.map((p) => `<@&${p}>`).join(' ')}. Press **Sync members** to apply it to everyone now.`
+                    : `🧹 Removed the parents of ${who}.`;
+                if (skipped) note += '\n⚠️ A role can\'t be its own parent, so I skipped that.';
                 if (bad.length) note += `\n⚠️ I can't give ${bad.map((r) => `<@&${r.id}>`).join(' ')} yet. Move my role higher in Server Settings → Roles (and make sure I have Manage Roles).`;
             } else if (action === 'sync') {
                 await i.deferUpdate();
