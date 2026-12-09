@@ -52,6 +52,11 @@ export default {
             .setName('logchannel')
             .setDescription('Where finished applications are posted')
             .addChannelOption((o) => o.setName('channel').setDescription('Staff log channel').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)))
+        .addSubcommand((s) => s
+            .setName('resetcooldown')
+            .setDescription('Let someone send an application again right now')
+            .addUserOption((o) => o.setName('user').setDescription('Who to reset').setRequired(true))
+            .addStringOption((o) => o.setName('name').setDescription('Which application (leave empty for all of them)').setAutocomplete(true)))
         .addSubcommand((s) => s.setName('list').setDescription('See all applications and their status')),
 
     async autocomplete(interaction) {
@@ -107,10 +112,20 @@ export default {
                 return await say('📣 Log channel set', `Finished applications will be posted in ${channel}.`, 0x57f287);
             }
 
+            if (sub === 'resetcooldown') {
+                const target = interaction.options.getUser('user');
+                const only = interaction.options.getString('name')?.toLowerCase();
+                const slugs = only ? [only] : Object.keys(config.apps);
+                if (only && !config.apps[only]) return await say('❌ Not found', `There's no application called \`${only}\`. Use \`/dmapp list\`.`, 0xed4245);
+                if (!slugs.length) return await say('❌ No applications', 'There are no applications yet.', 0xed4245);
+                for (const s of slugs) await client.db.set(`dmapp_last:${guildId}:${s}:${target.id}`, 0);
+                return await say('🔓 Cooldown removed', `${target} can send ${only ? `**${config.apps[only].title}**` : 'any application'} again right now.`, 0x57f287);
+            }
+
             if (sub === 'list') {
                 const entries = Object.entries(config.apps);
                 const lines = entries.map(([slug, app]) => `${app.open === false ? '🔒' : '🟢'} \`?${slug}\` — **${app.title}** · ${app.questions.length} question${app.questions.length === 1 ? '' : 's'}${app.roleId ? ` · 🎖️ <@&${app.roleId}>` : ''}`);
-                return await say('📨 Applications', `${lines.join('\n') || 'None yet. Create one with `/dmapp create`.'}\n\n📣 Log channel: ${config.logChannelId ? `<#${config.logChannelId}>` : '**not set** (use `/dmapp logchannel`)'}\n🔁 People can re-apply after ${REAPPLY_HOURS} hours.`, 0x5865f2);
+                return await say('📨 Applications', `${lines.join('\n') || 'None yet. Create one with `/dmapp create`.'}\n\n📣 Log channel: ${config.logChannelId ? `<#${config.logChannelId}>` : '**not set** (use `/dmapp logchannel`)'}\n🔁 People can re-apply after ${REAPPLY_HOURS} hours (you, the owner, can always re-apply).`, 0x5865f2);
             }
 
             // Everything below needs an existing application

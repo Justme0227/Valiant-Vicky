@@ -115,7 +115,8 @@ async function runApplication(client, user, { guild, config, slug, app }) {
 
     const last = Number(await client.db.get(lastKey(guild.id, slug, uid)).catch(() => 0)) || 0;
     const readyAt = last + REAPPLY_HOURS * 3_600_000;
-    if (Date.now() < readyAt) {
+    // The server owner can apply as often as they like (handy for testing)
+    if (Date.now() < readyAt && uid !== guild.ownerId) {
         return send(box('⏳ Already sent', `You already sent this application. You can send it again <t:${Math.ceil(readyAt / 1000)}:R>.`, YELLOW)).catch(() => {});
     }
 
