@@ -199,6 +199,12 @@ async function handleLeveling(message, client) {
       return;
     }
 
+    // Channels where nobody can earn XP (always on, on top of the ignored channels in the leveling dashboard)
+    const noXpChannels = ['1576266505094434957'];
+    if (noXpChannels.includes(message.channel.id) || noXpChannels.includes(message.channel.parentId)) {
+      return;
+    }
+
     if (levelingConfig.ignoredChannels?.includes(message.channel.id)) {
       return;
     }

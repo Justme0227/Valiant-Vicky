@@ -61,7 +61,7 @@ function buildEcoCard() {
         .addSeparatorComponents(sep())
         .addTextDisplayComponents(text([
             '### ⚔️ With other players',
-            '`?duel @user <amount> [rps/dice/draw] [rounds]` · duel for coins',
+            '`?duel @user <amount> [rps/dice/draw/horse] [rounds]` · duel for coins',
             '`?pay @user <amount>` · give coins (`?give` works too)',
         ].join('\n')))
         .addSeparatorComponents(sep())
@@ -129,12 +129,12 @@ const ROUTES = {
         build: async (a, ctx) => {
             const userWord = a.find((w) => idFromMention(w));
             const rest = a.filter((w) => w !== userWord);
-            const game = rest.find((w) => ['rps', 'dice', 'draw'].includes(w.toLowerCase()));
+            const game = rest.find((w) => ['rps', 'dice', 'draw', 'horse'].includes(w.toLowerCase()));
             const amount = rest[0] && rest[0].toLowerCase() !== game?.toLowerCase() ? rest[0] : null;   // the bet comes first
             const roundsWord = rest.slice(1).find((w) => /^\d{1,2}$/.test(w));
             return { user: await ctx.user(userWord), amount: amount ?? '', game: game?.toLowerCase() ?? null, rounds: roundsWord ? Number(roundsWord) : null, _needs: ['user', 'amount'] };
         },
-        usage: '`?duel @user <amount> [rps/dice/draw] [rounds]`, for example `?duel @Sephel 500 dice 3`',
+        usage: '`?duel @user <amount> [rps/dice/draw/horse] [rounds]`, for example `?duel @Sephel 500 dice 3`',
     },
     stats: { command: statsCommand, build: async (a, ctx) => ({ user: await ctx.user(a[0]) }) },
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },

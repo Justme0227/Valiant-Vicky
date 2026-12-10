@@ -169,7 +169,7 @@ function categoryEmbed(guild, key, list) {
                     '`?cf <amount> <h/t>` — coinflip · `?trivia [difficulty]` · `?memory`',
                     '`?mines <amount> [mines]` · `?bj <amount>` · `?slots <amount>` — gambling games · `?stats` — gambling stats',
                     '`?pay @user <amount>` (`?give`) — give coins to another member',
-                    '`?duel @user <amount> [rps/dice/draw] [rounds]` — duel someone for coins',
+                    '`?duel @user <amount> [rps/dice/draw/horse] [rounds]` — duel someone for coins',
                     '`?shop` · `?inv` — shop and inventory · `?nick <name>` — change nickname',
                 ].join('\n'),
             },

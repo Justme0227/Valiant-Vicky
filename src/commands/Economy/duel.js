@@ -33,7 +33,18 @@ const GAMES = {
     rps: { name: 'Rock Paper Scissors', emoji: '✂️' },
     dice: { name: 'Dice Roll', emoji: '🎲' },
     draw: { name: 'Quick Draw', emoji: '🔫' },
+    horse: { name: 'Horse Race', emoji: '🏇' },
 };
+const HORSES = [
+    { name: 'Red Comet', color: '🟥' },
+    { name: 'Blue Thunder', color: '🟦' },
+    { name: 'Green Bolt', color: '🟩' },
+    { name: 'Gold Dust', color: '🟨' },
+    { name: 'Purple Storm', color: '🟪' },
+];
+const TRACK_LENGTH = 12;     // how far the horses have to run
+const RACE_FRAME_MS = 1_100; // time between race animation frames
+const ordinal = (n) => ['1st', '2nd', '3rd', '4th', '5th'][n - 1] ?? `${n}th`;
 const MOVES = { rock: '🪨', paper: '📄', scissors: '✂️' };
 const BEATS = { rock: 'scissors', scissors: 'paper', paper: 'rock' };
 
@@ -74,6 +85,7 @@ export default {
                 { name: 'Rock Paper Scissors', value: 'rps' },
                 { name: 'Dice Roll (highest roll wins)', value: 'dice' },
                 { name: 'Quick Draw (fastest click wins)', value: 'draw' },
+                { name: 'Horse Race (pick a horse, best finish wins)', value: 'horse' },
             ))
         .addIntegerOption((o) => o
             .setName('rounds')
@@ -118,6 +130,7 @@ export default {
                 rps: 'Both players secretly pick rock, paper or scissors.',
                 dice: 'Both players roll 1-100. The highest roll wins the round.',
                 draw: 'Wait for **DRAW!** to appear, then click it first.',
+                horse: 'Each player picks a different horse, then they race! Whoever\'s horse finishes ahead wins the round.',
             }[gameKey];
 
             const board = ({ title, description, color = COLORS.neutral, fields = [], balance = null }) => coinEmbed({
@@ -252,6 +265,45 @@ export default {
                     } else if (a || b) {
                         result = { winner: a ? A.id : B.id, text: `${a ? B : A} didn't roll in time.` };
                     } else result = { void: true, text: 'Nobody rolled in time.' };
+                } else if (gameKey === 'horse') {
+                    const row = new ActionRowBuilder().addComponents(...HORSES.map((h, idx) => new ButtonBuilder()
+                        .setCustomId(`${prefix}${idx}`).setLabel(h.name).setEmoji(h.color).setStyle(ButtonStyle.Secondary)));
+                    await message.edit({ content: `${A} ${B}`, embeds: [board({ title, description: `Pick your horse in secret! You can't both pick the same one.\n⏱️ ${ROUND_MS / 1000} seconds.` })], components: [row], allowedMentions: noPing });
+                    const picks = {};
+                    await collect(message, prefix, players, ROUND_MS, async (i, stop) => {
+                        const idx = Number(i.customId.split('-').pop());
+                        if (picks[i.user.id] !== undefined) return await i.reply({ content: `✅ You already picked ${HORSES[picks[i.user.id]].color} **${HORSES[picks[i.user.id]].name}**.`, flags: MessageFlags.Ephemeral });
+                        if (Object.values(picks).includes(idx)) return await i.reply({ content: '❌ The other player already took that horse. Pick another one!', flags: MessageFlags.Ephemeral });
+                        picks[i.user.id] = idx;
+                        await i.reply({ content: `You picked ${HORSES[idx].color} **${HORSES[idx].name}**.`, flags: MessageFlags.Ephemeral });
+                        if (picks[A.id] !== undefined && picks[B.id] !== undefined) stop();
+                    });
+                    const a = picks[A.id];
+                    const b = picks[B.id];
+                    if (a !== undefined && b !== undefined) {
+                        const owner = { [a]: A, [b]: B };
+                        const lines = (pos) => HORSES.map((h, idx) => {
+                            const tag = owner[idx] ? ` ← ${owner[idx].username}` : '';
+                            return `${h.color} ${'▫️'.repeat(Math.min(pos[idx], TRACK_LENGTH))}🐎${'▫️'.repeat(Math.max(0, TRACK_LENGTH - pos[idx]))}🏁${tag}`;
+                        }).join('\n');
+
+                        const pos = HORSES.map(() => 0);
+                        const step = () => [0, 1, 1, 2, 2, 3][Math.floor(Math.random() * 6)];
+                        await message.edit({ content: '', embeds: [board({ title, description: `🏁 And they're off!\n\n${lines(pos)}`, color: COLORS.info })], components: [], allowedMentions: noPing });
+                        while (Math.max(...pos) < TRACK_LENGTH) {
+                            await sleep(RACE_FRAME_MS);
+                            for (let h = 0; h < pos.length; h++) pos[h] += step();
+                            await message.edit({ embeds: [board({ title, description: `🏇 Racing…\n\n${lines(pos)}`, color: COLORS.info })], allowedMentions: noPing });
+                        }
+                        // Final order (ties are settled at random)
+                        const order = HORSES.map((_, idx) => idx).sort((x, y) => (pos[y] - pos[x]) || (Math.random() - 0.5));
+                        const place = (idx) => order.indexOf(idx) + 1;
+                        const podium = order.slice(0, 3).map((idx, n) => `${['🥇', '🥈', '🥉'][n]} ${HORSES[idx].color} ${HORSES[idx].name}${owner[idx] ? ` (${owner[idx]})` : ''}`).join('\n');
+                        const text = `${podium}\n\n${A}: ${HORSES[a].color} finished **${ordinal(place(a))}**\n${B}: ${HORSES[b].color} finished **${ordinal(place(b))}**`;
+                        result = { winner: place(a) < place(b) ? A.id : B.id, text };
+                    } else if (a !== undefined || b !== undefined) {
+                        result = { winner: a !== undefined ? A.id : B.id, text: `${a !== undefined ? B : A} didn't pick a horse in time.` };
+                    } else result = { void: true, text: 'Nobody picked a horse in time.' };
                 } else {
                     const button = (disabled) => new ActionRowBuilder().addComponents(
                         new ButtonBuilder().setCustomId(`${prefix}draw`).setLabel(disabled ? 'Wait…' : 'DRAW!').setEmoji('🔫').setStyle(disabled ? ButtonStyle.Secondary : ButtonStyle.Danger).setDisabled(disabled),
