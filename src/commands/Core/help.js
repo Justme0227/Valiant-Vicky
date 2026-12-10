@@ -21,7 +21,7 @@ const HELP_CHANNEL_ID = '1579354750313431131';
 // An emoji for each command. Anything not listed uses its category's icon.
 const COMMAND_EMOJI = {
     commands: '🎛️', configwizard: '🧙', help: '📖', ping: '🏓', stats: '📊', support: '💬', uptime: '⏱️',
-    coinflip: '🎲', coins: '🪙', daily: '🎁', work: '⚒️', mines: '💣', blackjack: '🃏', slots: '🎰', pay: '🤝', rolegroups: '🧩', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
+    coinflip: '🎲', coins: '🪙', daily: '🎁', work: '⚒️', mines: '💣', blackjack: '🃏', slots: '🎰', pay: '🤝', rolegroups: '🧩', duel: '⚔️', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
     count: '🔢', fight: '⚔️', roll: '🎰',
     gcreate: '🎁', gdelete: '🗑️', gend: '🏁', greroll: '🔄',
     jointocreate: '🔊',
@@ -169,6 +169,7 @@ function categoryEmbed(guild, key, list) {
                     '`?cf <amount> <h/t>` — coinflip · `?trivia [difficulty]` · `?memory`',
                     '`?mines <amount> [mines]` · `?bj <amount>` · `?slots <amount>` — gambling games · `?stats` — gambling stats',
                     '`?pay @user <amount>` (`?give`) — give coins to another member',
+                    '`?duel @user <amount> [rps/dice/draw] [rounds]` — duel someone for coins',
                     '`?shop` · `?inv` — shop and inventory · `?nick <name>` — change nickname',
                 ].join('\n'),
             },

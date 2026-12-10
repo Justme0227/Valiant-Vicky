@@ -11,6 +11,7 @@ import dailyCommand from '../commands/Economy/daily.js';
 import workCommand from '../commands/Economy/work.js';
 import slotsCommand from '../commands/Economy/slots.js';
 import payCommand from '../commands/Economy/pay.js';
+import duelCommand from '../commands/Economy/duel.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
 import helpCommand from '../commands/Core/help.js';
@@ -31,6 +32,7 @@ const HELP = [
     '`?memory` · memory game',
     '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack · `?slots <amount>` · slots',
     '`?pay @user <amount>` (`?give`) · give coins to someone',
+    '`?duel @user <amount> [rps/dice/draw] [rounds]` · challenge someone to a duel',
     '`?stats [@user]` · gambling stats',
     '`?shop` · shop · `?inv` · inventory',
     '`?nick <new name>` · change nickname (needs the pass)',
@@ -87,6 +89,18 @@ const ROUTES = {
         },
         usage: '`?pay @user <amount>`, for example `?pay @Sephel 500`',
     },
+    duel: {
+        command: duelCommand,
+        build: async (a, ctx) => {
+            const userWord = a.find((w) => idFromMention(w));
+            const rest = a.filter((w) => w !== userWord);
+            const game = rest.find((w) => ['rps', 'dice', 'draw'].includes(w.toLowerCase()));
+            const amount = rest[0] && rest[0].toLowerCase() !== game?.toLowerCase() ? rest[0] : null;   // the bet comes first
+            const roundsWord = rest.slice(1).find((w) => /^\d{1,2}$/.test(w));
+            return { user: await ctx.user(userWord), amount: amount ?? '', game: game?.toLowerCase() ?? null, rounds: roundsWord ? Number(roundsWord) : null, _needs: ['user', 'amount'] };
+        },
+        usage: '`?duel @user <amount> [rps/dice/draw] [rounds]`, for example `?duel @Sephel 500 dice 3`',
+    },
     stats: { command: statsCommand, build: async (a, ctx) => ({ user: await ctx.user(a[0]) }) },
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
     inv: { command: inventoryCommand, build: async () => ({}) },
@@ -119,6 +133,7 @@ const ALIASES = {
     mines: 'mines', mine: 'mines',
     bj: 'bj', blackjack: 'bj',
     slots: 'slots', slot: 'slots', spin: 'slots',
+    duel: 'duel', fight: 'duel', challenge: 'duel',
     pay: 'pay', give: 'pay', send: 'pay', transfer: 'pay',
     stats: 'stats', gamblingstats: 'stats', gstats: 'stats',
     shop: 'shop', store: 'shop',
