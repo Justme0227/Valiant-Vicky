@@ -15,7 +15,7 @@ import { RichEmbed } from '../../utils/richEmbed.js';
 
 const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const FORUM_CHANNEL_TYPES = [ChannelType.GuildForum, ChannelType.GuildMedia];
-const DEFAULT_COLOR = 0x5865f2;
+const DEFAULT_COLOR = 0xf1c40f; // Vicky's gold
 const MODAL_WAIT_MS = 15 * 60_000;
 
 const note = (title, description, color = 0x57f287) => ({
@@ -102,7 +102,7 @@ export default {
                     input('image', 'Image link (optional)', TextInputStyle.Short, { max: 500, placeholder: 'https://… (or use the image option)' }),
                     input('thumbnail', 'Thumbnail link (optional)', TextInputStyle.Short, { max: 500, placeholder: 'https://… (small picture in the corner)' }),
                     input('footer', 'Footer text (optional)', TextInputStyle.Short, { max: 200 }),
-                    input('color', 'Color (optional)', TextInputStyle.Short, { max: 7, placeholder: '#5865F2' }),
+                    input('color', 'Color (optional)', TextInputStyle.Short, { max: 7, placeholder: '#F1C40F' }),
                 );
             } else {
                 modal.addComponents(input('body', 'Message', TextInputStyle.Paragraph, { required: true, max: 2000, placeholder: 'Paste or type the message. Line breaks are kept.' }));
@@ -130,7 +130,7 @@ export default {
                 if (imageLink && !isUrl(imageLink)) return await reply(note('❌ Bad image link', 'The image link must start with `https://`.', 0xed4245));
                 if (thumbLink && !isUrl(thumbLink)) return await reply(note('❌ Bad thumbnail link', 'The thumbnail link must start with `https://`.', 0xed4245));
                 const color = colorText ? parseColor(colorText) : DEFAULT_COLOR;
-                if (color === null) return await reply(note('❌ Bad color', 'Use a hex color like `#5865F2`.', 0xed4245));
+                if (color === null) return await reply(note('❌ Bad color', 'Use a hex color like `#F1C40F`.', 0xed4245));
 
                 const files = [];
                 const bigImage = await reupload(interaction.options.getAttachment('image'), 'say-image');
