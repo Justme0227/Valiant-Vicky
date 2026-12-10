@@ -23,6 +23,10 @@ const SYMBOLS = [
     { icon: '🍒', weight: 12, triple: 8, pair: 2 },
     { icon: '🍋', weight: 14, triple: 8, pair: 0 },
 ];
+const SPIN_DELAY_MS = 900;   // time between animation frames
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const randomIcon = () => SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)].icon;
+
 const TOTAL_WEIGHT = SYMBOLS.reduce((sum, s) => sum + s.weight, 0);
 
 function spinReel() {
@@ -109,7 +113,26 @@ export default {
                     },
                 ],
             });
-            return interaction.reply({ embeds: [embed] });
+
+            // Spin animation: the reels stop one by one (the result is already decided, the balance is hidden until the end)
+            const frame = (stopped) => coinEmbed({
+                title: '🎰 Slots',
+                description: `# ${[0, 1, 2].map((i) => (i < stopped ? reels[i].icon : randomIcon())).join(' | ')}\n🎲 Spinning… bet: ${COIN} **${fmt(bet)}** coins`,
+                color: COLORS.neutral,
+            });
+            try {
+                await interaction.reply({ embeds: [frame(0)] });
+                for (const stopped of [0, 1, 2]) {
+                    await sleep(SPIN_DELAY_MS);
+                    await interaction.editReply({ embeds: [frame(stopped)] });
+                }
+                await sleep(SPIN_DELAY_MS);
+                return await interaction.editReply({ embeds: [embed] });
+            } catch (error) {
+                // If the animation fails, still show the result (the coins were already settled)
+                logger.error('[Coins] /slots animation failed:', error);
+                return (interaction.replied ? interaction.followUp({ embeds: [embed] }) : interaction.reply({ embeds: [embed] })).catch(() => {});
+            }
         } catch (error) {
             logger.error('[Coins] /slots failed:', error);
             const payload = ephemeral('❌ Something went wrong. Your coins were not changed.');
