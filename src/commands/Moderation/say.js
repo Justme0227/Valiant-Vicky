@@ -15,22 +15,22 @@ import { RichEmbed } from '../../utils/richEmbed.js';
 
 const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const FORUM_CHANNEL_TYPES = [ChannelType.GuildForum, ChannelType.GuildMedia];
-const DEFAULT_COLOR = 0xf1c40f; // Vicky's gold
+export const DEFAULT_COLOR = 0xf1c40f; // Vicky's gold
 const MODAL_WAIT_MS = 15 * 60_000;
 
-const note = (title, description, color = 0x57f287) => ({
+export const note = (title, description, color = 0x57f287) => ({
     embeds: [new RichEmbed().setColor(color).setTitle(title).setDescription(description)],
 });
 
-const isUrl = (text) => /^https?:\/\/\S+$/i.test(text);
+export const isUrl = (text) => /^https?:\/\/\S+$/i.test(text);
 
-function parseColor(text) {
+export function parseColor(text) {
     const match = String(text ?? '').trim().match(/^#?([0-9a-f]{6})$/i);
     return match ? parseInt(match[1], 16) : null;
 }
 
 /** Re-uploads an attached image so it never expires, and returns the file + its attachment:// link. */
-async function reupload(attachment, baseName) {
+export async function reupload(attachment, baseName) {
     if (!attachment) return null;
     if (attachment.contentType && !attachment.contentType.startsWith('image/')) throw new Error(`${attachment.name} is not an image.`);
     const response = await fetch(attachment.url);
@@ -40,7 +40,7 @@ async function reupload(attachment, baseName) {
     return { file: new AttachmentBuilder(Buffer.from(await response.arrayBuffer()), { name }), url: `attachment://${name}` };
 }
 
-function input(id, label, style, { required = false, max, placeholder } = {}) {
+export function input(id, label, style, { required = false, max, placeholder } = {}) {
     const field = new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setRequired(required);
     if (max) field.setMaxLength(max);
     if (placeholder) field.setPlaceholder(placeholder);
