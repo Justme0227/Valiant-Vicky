@@ -1,4 +1,5 @@
-import { MessageFlags } from 'discord.js';
+import { ContainerBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder } from 'discord.js';
+import { COIN, ensureCoinEmoji } from './coins.js';
 import { logger } from './logger.js';
 import coinsCommand from '../commands/Economy/coins.js';
 import coinflipCommand from '../commands/Economy/coinflip.js';
@@ -22,22 +23,56 @@ export const ECONOMY_PREFIX = '?';
 
 const SIDES = { h: 'heads', head: 'heads', heads: 'heads', t: 'tails', tail: 'tails', tails: 'tails' };
 
-const HELP = [
-    '**🪙 Economy shortcuts** (slash commands work too)',
-    '`?bal [@user]` · balance',
-    '`?lb` · leaderboard',
-    '`?cf <amount> <h/t>` · coinflip (`?cf 232 t`, `?cf all h`)',
-    '`?trivia [easy/medium/hard/extreme/demon]` · trivia',
-    '`?daily` · free coins every day · `?work` · do a shift for coins',
-    '`?memory` · memory game',
-    '`?mines <amount> [mines]` · mines · `?bj <amount>` · blackjack · `?slots <amount>` · slots',
-    '`?pay @user <amount>` (`?give`) · give coins to someone',
-    '`?duel @user <amount> [rps/dice/draw] [rounds]` · challenge someone to a duel',
-    '`?stats [@user]` · gambling stats',
-    '`?shop` · shop · `?inv` · inventory',
-    '`?nick <new name>` · change nickname (needs the pass)',
-    '`?help` · every command, organized',
-].join('\n');
+/** The `?eco` card: every economy shortcut, grouped, inside one container. */
+function buildEcoCard() {
+    const text = (content) => new TextDisplayBuilder().setContent(content);
+    const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
+
+    return new ContainerBuilder()
+        .setAccentColor(0xf1c40f)
+        .addTextDisplayComponents(text([
+            `# ${COIN} Economy shortcuts`,
+            'Everyone starts with **100 coins**. Every command also works as a `/slash` command; `?` is just the quick way.',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 👛 Your account',
+            '`?bal [@user]` · balance',
+            '`?lb` · leaderboard',
+            '`?stats [@user]` · gambling stats',
+            '`?inv` · your inventory',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 🎁 Earn coins',
+            '`?daily` · free coins every day (100–800)',
+            '`?work` · do a shift (every minute, up to 1,500 a day)',
+            '`?trivia [easy/medium/hard/extreme/demon]` · answer for coins',
+            '`?memory` · memory game',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 🎰 Games',
+            '`?cf <amount> <h/t>` · coinflip (`?cf 232 t`, `?cf all h`)',
+            '`?slots <amount>` · slot machine',
+            '`?mines <amount> [mines]` · mines',
+            '`?bj <amount>` · blackjack',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### ⚔️ With other players',
+            '`?duel @user <amount> [rps/dice/draw] [rounds]` · duel for coins',
+            '`?pay @user <amount>` · give coins (`?give` works too)',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 🛒 Shop',
+            '`?shop` · see what you can buy',
+            '`?nick <new name>` · change your nickname (needs the nickname pass)',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text('-# Amounts can be a number, `2k`, `half` or `all` · `?help` shows every bot command'));
+}
 
 const idFromMention = (text) => text?.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,22}$/.test(text ?? '') ? text : null);
 
@@ -209,7 +244,8 @@ export async function handleEconomyPrefix(message, client) {
 
         const word = words[0].toLowerCase();
         if (word === 'eco' || word === 'economy' || word === 'coinhelp') {
-            await message.reply({ content: HELP, allowedMentions: { repliedUser: false, parse: [] } }).catch(() => {});
+            await ensureCoinEmoji(client).catch(() => {});
+            await message.reply({ components: [buildEcoCard()], flags: MessageFlags.IsComponentsV2, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Coins] ?eco failed:', e));
             return true;
         }
         const key = ALIASES[word];
