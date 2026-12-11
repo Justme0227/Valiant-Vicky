@@ -26,6 +26,7 @@ import {
     AttachmentBuilder,
     FileUploadBuilder,
 } from 'discord.js';
+import { RichEmbed } from '../../utils/richEmbed.js';
 import { downloadImage, isAttachmentUrl, rehostImages } from '../../utils/imageHost.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { logger } from '../../utils/logger.js';
@@ -36,6 +37,7 @@ import {
     buildRows,
     handleManager,
     hasReply,
+    loadHiddenMessage,
     renderManager,
     rowsNeeded,
     saveHiddenMessage,
@@ -183,7 +185,8 @@ function embedSize(c) {
 }
 
 function buildEmbed(block, c, { budget = EMBED_LIMIT, preview = false } = {}) {
-    const e = new EmbedBuilder().setColor(colorInt(block) ?? defaultColor());
+    // RichEmbed keeps emojis, footers and timestamps (the bot's normal embeds strip them)
+    const e = new RichEmbed().setColor(colorInt(block) ?? defaultColor());
     const fields = c.fields.slice(0, MAX_FIELDS).map((f) => ({
         name: trunc(f.name || '​', 256),
         value: trunc(f.value || '​', 1024),
@@ -289,6 +292,95 @@ function countComponents(json) {
 }
 
 // ---------------------------------------------------------------------------
+// editing a message that is already posted
+// ---------------------------------------------------------------------------
+
+function parseTarget(text, fallbackChannelId) {
+    const clean = String(text ?? '').trim();
+    const link = clean.match(/channels\/(\d+)\/(\d+)\/(\d+)/);
+    if (link) return { guildId: link[1], channelId: link[2], messageId: link[3] };
+    if (/^\d{15,22}$/.test(clean)) return { guildId: null, channelId: fallbackChannelId, messageId: clean };
+    return null;
+}
+
+const toHex = (n) => `#${Number(n).toString(16).padStart(6, '0').toUpperCase()}`;
+
+function blockFromEmbed(embed) {
+    const b = freshBlock();
+    b.title = embed.title ?? null;
+    b.description = embed.description ?? null;
+    b.color = embed.color != null ? toHex(embed.color) : null;
+    if (embed.author?.name) b.author = { name: embed.author.name, iconUrl: embed.author.iconURL ?? null, url: embed.author.url ?? null };
+    if (embed.footer?.text) b.footer = { text: embed.footer.text, iconUrl: embed.footer.iconURL ?? null };
+    b.thumbnail = embed.thumbnail?.url ?? null;
+    b.images = embed.image?.url ? [embed.image.url] : [];
+    b.timestamp = Boolean(embed.timestamp);
+    b.fields = (embed.fields ?? []).map((f) => ({ name: f.name, value: f.value, inline: Boolean(f.inline) }));
+    return b;
+}
+
+/** Reads a container made by this builder back into editable parts (best effort for other containers). */
+function blockFromContainer(json) {
+    const b = freshBlock();
+    b.color = json.accent_color != null ? toHex(json.accent_color) : 'none';
+    const texts = [];
+    const gallery = [];
+    let afterSeparator = false;
+    for (const c of json.components ?? []) {
+        if (c.type === 14) afterSeparator = true;
+        else if (c.type === 10) texts.push({ content: c.content ?? '', afterSeparator, section: false });
+        else if (c.type === 9) {
+            texts.push({ content: (c.components ?? []).map((x) => x.content).join('\n'), afterSeparator, section: true });
+            if (c.accessory?.media?.url) b.thumbnail = c.accessory.media.url;
+        } else if (c.type === 12) gallery.push(...(c.items ?? []).map((x) => x.media?.url).filter(Boolean));
+    }
+    b.images = gallery.slice(0, MAX_GALLERY);
+
+    let rest = [...texts];
+    if (rest.length > 1 && !rest[0].section && !rest[0].afterSeparator && rest[0].content.startsWith('-# ')) {
+        const raw = rest.shift().content.slice(3);
+        const link = raw.match(/^\[(.+)\]\((https?:\/\/\S+)\)$/);
+        b.author = link ? { name: link[1], iconUrl: null, url: link[2] } : { name: raw, iconUrl: null, url: null };
+    }
+    const last = rest.at(-1);
+    if (rest.length > 1 && last.afterSeparator && last.content.startsWith('-# ')) {
+        let footer = rest.pop().content.slice(3);
+        const stamp = footer.match(/(?:^| · )<t:\d+:f>$/);
+        if (stamp) { b.timestamp = true; footer = footer.slice(0, stamp.index); }
+        if (footer) b.footer = { text: footer, iconUrl: null };
+    } else if (rest.length === 1 && rest[0].afterSeparator && rest[0].content.startsWith('-# ') && (b.author || b.images.length)) {
+        const footer = rest.pop().content.slice(3);
+        if (footer) b.footer = { text: footer, iconUrl: null };
+    }
+    const descriptionParts = [];
+    for (const t of rest) {
+        if (t.afterSeparator && /^\*\*[^\n]+\*\*\n/.test(t.content)) {
+            for (const chunk of t.content.split('\n\n')) {
+                const m = chunk.match(/^\*\*([^\n]+)\*\*\n([\s\S]*)$/);
+                if (m) b.fields.push({ name: m[1], value: m[2], inline: false });
+            }
+        } else if (!b.title && !b.description && !descriptionParts.length && t.content.startsWith('## ')) {
+            const [first, ...others] = t.content.split('\n');
+            b.title = first.slice(3);
+            if (others.length) descriptionParts.push(others.join('\n'));
+        } else descriptionParts.push(t.content);
+    }
+    b.description = descriptionParts.join('\n\n') || null;
+    return b;
+}
+
+/** Turns a posted message into builder state. Returns null when there is nothing editable. */
+function importMessage(message) {
+    if (message.flags?.has?.(MessageFlags.IsComponentsV2)) {
+        const containers = message.components.map((c) => c.toJSON()).filter((c) => c.type === 17);
+        if (!containers.length) return null;
+        return { format: 'container', blocks: containers.slice(0, MAX_BLOCKS).map(blockFromContainer) };
+    }
+    if (!message.embeds.length) return null;
+    return { format: 'embed', blocks: message.embeds.slice(0, MAX_BLOCKS).map(blockFromEmbed) };
+}
+
+// ---------------------------------------------------------------------------
 // whole message: limits, payloads
 // ---------------------------------------------------------------------------
 
@@ -341,6 +433,7 @@ function panelText(session, resolved, problems) {
     const colorLabel = b.color === 'none' ? '`None`' : b.color ? `\`${b.color}\`` : '`Default`';
     const u = unit(s);
     const lines = [
+        ...(session.edit ? [`✏️ **Editing a posted message** › [jump to it](${session.edit.url}) · press **Save changes** to update it`] : []),
         `**Format** › ${s.format === 'embed' ? 'Classic embed' : 'Components V2 container'} · **${u[0].toUpperCase()}${u.slice(1)}s** › ${s.blocks.length} / ${MAX_BLOCKS}`,
         `**Editing** › ${u} ${s.active + 1}`,
         `**Title** › ${b.title ? safeCode(b.title, 40) : '`Not set`'}`,
@@ -415,12 +508,12 @@ function controlRows(session) {
         new ActionRowBuilder().addComponents(
             btn('timestamp', b.timestamp ? 'Timestamp: On' : 'Timestamp: Off', b.timestamp ? ButtonStyle.Success : ButtonStyle.Secondary),
             btn('removeblock', `Remove ${u === 'embed' ? 'Embed' : 'Container'} ${s.active + 1}`, ButtonStyle.Danger, s.blocks.length <= 1),
-            btn('switch', s.format === 'embed' ? 'Switch to Container' : 'Switch to Embed', ButtonStyle.Secondary),
+            btn('switch', s.format === 'embed' ? 'Switch to Container' : 'Switch to Embed', ButtonStyle.Secondary, Boolean(session.edit)),
             btn('json', 'JSON', ButtonStyle.Secondary),
             btn('emojihelp', 'Emoji Help', ButtonStyle.Secondary),
         ),
         new ActionRowBuilder().addComponents(
-            btn('post', 'Post', ButtonStyle.Success),
+            btn('post', session.edit ? 'Save changes' : 'Post', ButtonStyle.Success),
             btn('previewall', 'Preview All', ButtonStyle.Primary),
             btn('components', `Components${s.components.length ? ` (${s.components.length})` : ''}`, ButtonStyle.Primary),
             btn('reset', 'Reset Everything', ButtonStyle.Danger),
@@ -818,7 +911,66 @@ function applyModal(session, kind, m, idx, uploads = null) {
     }
 }
 
+async function handleEditSave(session, i) {
+    const s = session.state;
+    const resolved = resolveAll(s, session.ctx);
+    const problems = limitProblems(s, resolved);
+    if (s.blocks.every(blockEmpty)) problems.unshift('add some content first');
+    if (problems.length) {
+        session.status = `⛔ Not saved: ${problems.join('; ')}`;
+        return i.update(renderDashboard(session));
+    }
+    await i.deferUpdate();
+
+    const edit = session.edit;
+    const channel = await i.guild.channels.fetch(edit.channelId).catch(() => null);
+    const message = channel ? await channel.messages.fetch(edit.messageId).catch(() => null) : null;
+    if (!message) {
+        session.status = '⛔ I can\'t find the original message anymore (was it deleted?).';
+        return i.editReply(renderDashboard(session));
+    }
+
+    const { files, map, failed } = await rehostImages(mediaUrls(s), { cache: session.assets, base: 'img' });
+    const hostedState = withHostedImages(s, map);
+    if (edit.keepRows) hostedState.components = []; // buttons I don't know about: leave them untouched
+    const payload = messagePayload(hostedState, resolved);
+    if (edit.keepRows) {
+        if (s.format === 'container') payload.components = [...payload.components, ...edit.existingRows];
+        else delete payload.components;
+    }
+    const canEveryone = i.memberPermissions?.has(PermissionFlagsBits.MentionEveryone);
+    try {
+        await message.edit({
+            ...payload,
+            ...(files.length ? { files } : {}),
+            // old copies of images are dropped, because every image was just copied again (unless that failed)
+            ...(failed.length ? {} : { attachments: [] }),
+            allowedMentions: { parse: canEveryone ? ['users', 'roles', 'everyone'] : ['users'] },
+        });
+    } catch (error) {
+        logger.warn(`[EmbedBuilder] Edit failed in guild ${i.guild.id}: ${error.message}`);
+        session.status = `⛔ Discord rejected the change: ${trunc(error.message, 200)}`;
+        return i.editReply(renderDashboard(session));
+    }
+
+    let note = '';
+    if (!edit.keepRows && (s.components.length || edit.hadSaved)) {
+        try {
+            await saveHiddenMessage(i.client, i.guild.id, message.id, channel.id, s.components);
+            edit.hadSaved = s.components.length > 0 || edit.hadSaved;
+        } catch (error) {
+            logger.error('[EmbedBuilder] could not save hidden messages:', error);
+            note += '\n⚠️ The message was updated, but I could not save its hidden messages.';
+        }
+    }
+    if (failed.length) note += `\n⚠️ ${failed.length} image(s) couldn't be copied (${failed.map((f) => f.reason).join('; ')}).`;
+    session.status = `✅ Saved: [jump to message](${message.url})${note}`;
+    logger.info(`[EmbedBuilder] ${i.user.tag} edited message ${message.id} in guild ${i.guild.id}`);
+    return i.editReply(renderDashboard(session));
+}
+
 async function handlePost(session, i) {
+    if (session.edit) return handleEditSave(session, i);
     const s = session.state;
     const m = await promptModal(session, i, 'post');
     if (!m) return;
@@ -1124,6 +1276,11 @@ export default {
         .setDescription('Build and post custom embeds or Components V2 containers with live preview')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
         .addStringOption((o) =>
+            o.setName('message')
+                .setDescription('Edit a message I already posted: paste its link (right-click → Copy Message Link) or ID')
+                .setRequired(false),
+        )
+        .addStringOption((o) =>
             o.setName('format')
                 .setDescription('Skip the format question')
                 .setRequired(false)
@@ -1141,12 +1298,45 @@ export default {
             const deferred = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
             if (!deferred) return;
 
-            const format = interaction.options.getString('format');
+            // Editing a message that is already posted
+            let imported = null;
+            let editInfo = null;
+            const messageOption = interaction.options.getString('message');
+            if (messageOption) {
+                const fail = (text) => interaction.editReply({ content: `❌ ${text}`, embeds: [], components: [] });
+                const target = parseTarget(messageOption, interaction.channelId);
+                if (!target) return await fail('I couldn\'t read that. Right-click the message → **Copy Message Link** and paste it here.');
+                if (target.guildId && target.guildId !== interaction.guildId) return await fail('That message is from a different server.');
+                const channel = await interaction.guild.channels.fetch(target.channelId).catch(() => null);
+                if (!channel?.isTextBased?.()) return await fail('I can\'t find that message\'s channel.');
+                if (!channel.permissionsFor(interaction.member)?.has(PermissionFlagsBits.ViewChannel)) return await fail('You can\'t see that channel.');
+                const message = await channel.messages.fetch(target.messageId).catch(() => null);
+                if (!message) return await fail('I couldn\'t find that message. Check the link.');
+                if (message.author.id !== interaction.client.user.id) return await fail('I can only edit messages that **I** posted.');
+                imported = importMessage(message);
+                if (!imported) return await fail('That message has no embed or container I can edit.');
+                const saved = await loadHiddenMessage(interaction.client, interaction.guildId, message.id);
+                const existingRows = message.components.filter((c) => c.type === 1).map((c) => c.toJSON());
+                editInfo = {
+                    channelId: channel.id,
+                    messageId: message.id,
+                    url: message.url,
+                    components: saved?.items ?? [],
+                    hadSaved: Boolean(saved),
+                    keepRows: !saved && existingRows.length > 0,
+                    existingRows,
+                };
+            }
+
+            const format = imported?.format ?? interaction.options.getString('format');
             const session = {
                 sid: interaction.id,
                 userId: interaction.user.id,
                 guildId: interaction.guildId,
-                state: freshState(format ?? 'embed'),
+                state: imported
+                    ? { ...freshState(imported.format), blocks: imported.blocks, components: editInfo.components }
+                    : freshState(format ?? 'embed'),
+                edit: editInfo,
                 ctx: await createEmojiContext(interaction.client, interaction.guild),
                 status: null,
                 collector: null,
@@ -1158,6 +1348,9 @@ export default {
             sessions.get(key)?.collector?.stop('replaced');
             sessions.set(key, session);
 
+            if (editInfo) {
+                session.status = `✏️ Loaded the message. Change what you want, then press **Save changes**.${editInfo.keepRows ? '\n⚠️ Its buttons/menus weren\'t made here, so they stay as they are.' : ''}${imported.format === 'container' ? '\nℹ️ Containers are read back as well as possible. Check the preview before saving.' : ''}`;
+            }
             await interaction.editReply(format ? renderDashboard(session) : renderChooser(session));
             attachCollector(session, await interaction.fetchReply());
         } catch (error) {
