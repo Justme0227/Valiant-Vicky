@@ -24,7 +24,9 @@ import {
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     AttachmentBuilder,
+    FileUploadBuilder,
 } from 'discord.js';
+import { downloadImage, isAttachmentUrl, rehostImages } from '../../utils/imageHost.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { logger } from '../../utils/logger.js';
 import { getColor } from '../../config/bot.js';
@@ -96,6 +98,8 @@ const isValidUrl = (str) => {
         return false;
     }
 };
+// Images the bot re-hosts on the message itself (attachment://name) count as valid media links too
+const isMediaUrl = (str) => isAttachmentUrl(str) || isValidUrl(str);
 const isValidHex = (str) => /^#?[0-9A-Fa-f]{6}$/.test(str);
 const normHex = (str) => `#${str.replace(/^#/, '').toUpperCase()}`;
 const trunc = (str, n) => (str.length > n ? `${str.slice(0, Math.max(0, n - 1))}…` : str);
@@ -199,17 +203,17 @@ function buildEmbed(block, c, { budget = EMBED_LIMIT, preview = false } = {}) {
     if (description) e.setDescription(description);
     if (author) {
         const a = { name: author };
-        if (block.author.iconUrl && isValidUrl(block.author.iconUrl)) a.iconURL = block.author.iconUrl;
+        if (block.author.iconUrl && isMediaUrl(block.author.iconUrl)) a.iconURL = block.author.iconUrl;
         if (block.author.url && isValidUrl(block.author.url)) a.url = block.author.url;
         e.setAuthor(a);
     }
     if (footer) {
         const f = { text: footer };
-        if (block.footer.iconUrl && isValidUrl(block.footer.iconUrl)) f.iconURL = block.footer.iconUrl;
+        if (block.footer.iconUrl && isMediaUrl(block.footer.iconUrl)) f.iconURL = block.footer.iconUrl;
         e.setFooter(f);
     }
-    if (block.thumbnail && isValidUrl(block.thumbnail)) e.setThumbnail(block.thumbnail);
-    if (block.images[0] && isValidUrl(block.images[0])) e.setImage(block.images[0]);
+    if (block.thumbnail && isMediaUrl(block.thumbnail)) e.setThumbnail(block.thumbnail);
+    if (block.images[0] && isMediaUrl(block.images[0])) e.setImage(block.images[0]);
     if (block.timestamp) e.setTimestamp();
     if (fields.length) e.addFields(fields);
     if (preview && blockEmpty(block)) e.setDescription('*(Empty — use the buttons below to add content)*');
@@ -246,8 +250,8 @@ function buildContainer(block, c, { budget = V2_TEXT_LIMIT, preview = false } = 
         parts[key] = parts[key].length - over > 1 ? trunc(parts[key], parts[key].length - over) : '';
     }
 
-    const thumb = block.thumbnail && isValidUrl(block.thumbnail) ? block.thumbnail : null;
-    const images = block.images.filter(isValidUrl).slice(0, MAX_GALLERY);
+    const thumb = block.thumbnail && isMediaUrl(block.thumbnail) ? block.thumbnail : null;
+    const images = block.images.filter(isMediaUrl).slice(0, MAX_GALLERY);
 
     if (parts.author) container.addTextDisplayComponents(text(parts.author));
     if (parts.header && thumb) {
@@ -588,6 +592,12 @@ const MODALS = {
                 value: b.images.join('\n'), max: 4000, style: TextInputStyle.Paragraph, placeholder: 'https://example.com/big.png',
                 description: 'One URL per line. Containers show up to 10, embeds show the first.',
             }),
+            new LabelBuilder()
+                .setLabel('Or upload a small image (optional)')
+                .setFileUploadComponent(new FileUploadBuilder().setCustomId('thumb_file').setRequired(false)),
+            new LabelBuilder()
+                .setLabel('Or upload large image(s) (optional)')
+                .setFileUploadComponent(new FileUploadBuilder().setCustomId('image_files').setRequired(false).setMaxValues(MAX_GALLERY)),
         );
     },
     authorfooter: (s) => {
@@ -678,7 +688,66 @@ async function promptModal(session, i, kind, ...args) {
 // actions
 // ---------------------------------------------------------------------------
 
-function applyModal(session, kind, m, idx) {
+/** Reads the files uploaded in the images modal and keeps a copy of each in the session. */
+async function collectUploads(session, m) {
+    const out = { thumbnail: null, images: [], problems: [] };
+    const files = (id) => {
+        try {
+            const found = m.fields.getUploadedFiles(id);
+            return found ? [...found.values()] : [];
+        } catch {
+            return [];
+        }
+    };
+    for (const [id, target] of [['thumb_file', 'thumbnail'], ['image_files', 'images']]) {
+        for (const file of files(id)) {
+            if (!/^image\//.test(file.contentType ?? '') && !/\.(png|jpe?g|gif|webp)$/i.test(file.name ?? '')) {
+                out.problems.push(`${file.name} is not an image`);
+                continue;
+            }
+            try {
+                await downloadImage(file.url, session.assets);
+            } catch (error) {
+                out.problems.push(`couldn't read ${file.name} (${error.message})`);
+                continue;
+            }
+            if (target === 'thumbnail') out.thumbnail = file.url;
+            else out.images.push(file.url);
+        }
+    }
+    return out;
+}
+
+/** Every image link the posted message will show. */
+function mediaUrls(state) {
+    const urls = [];
+    for (const b of state.blocks) {
+        if (b.thumbnail) urls.push(b.thumbnail);
+        if (state.format === 'embed') {
+            if (b.images[0]) urls.push(b.images[0]);
+            if (b.author?.iconUrl) urls.push(b.author.iconUrl);
+            if (b.footer?.iconUrl) urls.push(b.footer.iconUrl);
+        } else {
+            urls.push(...b.images.slice(0, MAX_GALLERY));
+        }
+    }
+    return urls.filter(isValidUrl);
+}
+
+/** A copy of the state where every image link is replaced by the bot's own copy (attachment://…). */
+function withHostedImages(state, map) {
+    const copy = structuredClone(state);
+    const swap = (url) => (url && map.has(url) ? map.get(url) : url);
+    for (const b of copy.blocks) {
+        b.thumbnail = swap(b.thumbnail);
+        b.images = b.images.map(swap);
+        if (b.author?.iconUrl) b.author.iconUrl = swap(b.author.iconUrl);
+        if (b.footer?.iconUrl) b.footer.iconUrl = swap(b.footer.iconUrl);
+    }
+    return copy;
+}
+
+function applyModal(session, kind, m, idx, uploads = null) {
     const s = session.state;
     const b = activeBlock(s);
     const problems = [];
@@ -688,8 +757,8 @@ function applyModal(session, kind, m, idx) {
         b.description = readText(m, 'description') || null;
         session.status = '✅ Title & description updated';
     } else if (kind === 'images') {
-        const thumb = readText(m, 'thumbnail');
-        const list = readText(m, 'images').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+        const thumb = uploads?.thumbnail ?? readText(m, 'thumbnail');
+        const list = [...new Set([...readText(m, 'images').split(/\s+/).map((x) => x.trim()).filter(Boolean), ...(uploads?.images ?? [])])];
         const good = list.filter(isValidUrl);
         if (thumb && !isValidUrl(thumb)) problems.push('the small image must be an https:// link (kept the previous one)');
         else b.thumbnail = thumb || null;
@@ -787,8 +856,11 @@ async function handlePost(session, i) {
 
     await m.deferUpdate();
     const canEveryone = m.memberPermissions?.has(PermissionFlagsBits.MentionEveryone);
+    // The bot keeps its own copy of every image, so the post still shows them if the originals are deleted later
+    const { files, map, failed } = await rehostImages(mediaUrls(s), { cache: session.assets, base: 'img' });
     const payload = {
-        ...messagePayload(s, resolved),
+        ...messagePayload(withHostedImages(s, map), resolved),
+        ...(files.length ? { files } : {}),
         allowedMentions: { parse: canEveryone ? ['users', 'roles', 'everyone'] : ['users'] },
     };
 
@@ -815,7 +887,10 @@ async function handlePost(session, i) {
             savedNote = '\n⚠️ The message was posted, but I could not save its hidden messages, so the buttons will say they are not set up.';
         }
     }
-    session.status = `✅ Posted to <#${channel.id}>: [jump to message](${sent.url})${extra}${savedNote}`;
+    const imageNote = failed.length
+        ? `\n⚠️ ${failed.length} image(s) couldn't be copied (${failed.map((f) => f.reason).join('; ')}). They still show as plain links, which break if the original is deleted.`
+        : '';
+    session.status = `✅ Posted to <#${channel.id}>: [jump to message](${sent.url})${extra}${savedNote}${imageNote}`;
     logger.info(`[EmbedBuilder] ${m.user.tag} posted ${s.blocks.length} ${unit(s)}(s) in #${channel.name} (${guild.id})`);
     return m.editReply(renderDashboard(session));
 }
@@ -924,8 +999,17 @@ async function handleAction(session, i, action) {
             return i.update(renderDashboard(session));
         }
 
+        case 'images': {
+            const m = await promptModal(session, i, 'images');
+            if (!m) return;
+            await m.deferUpdate(); // downloading uploads can take a moment
+            const uploads = await collectUploads(session, m);
+            applyModal(session, 'images', m, undefined, uploads);
+            if (uploads.problems.length) session.status = `${session.status ?? ''} ⚠️ ${uploads.problems.join('; ')}`.trim();
+            return m.editReply(renderDashboard(session));
+        }
+
         case 'content':
-        case 'images':
         case 'authorfooter':
         case 'color':
         case 'addfield': {
@@ -1066,6 +1150,7 @@ export default {
                 ctx: await createEmojiContext(interaction.client, interaction.guild),
                 status: null,
                 collector: null,
+                assets: new Map(), // downloaded images (url → file)
                 lastInteraction: interaction,
             };
 

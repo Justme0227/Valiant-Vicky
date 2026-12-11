@@ -12,6 +12,7 @@ import {
 import { logEvent } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
+import { rehostImages } from '../../utils/imageHost.js';
 
 const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const FORUM_CHANNEL_TYPES = [ChannelType.GuildForum, ChannelType.GuildMedia];
@@ -142,8 +143,11 @@ export default {
                 if (title) embed.setTitle(title);
                 if (body.trim()) embed.setDescription(body);
                 if (footer) embed.setFooter(footer);
-                const finalImage = bigImage?.url ?? imageLink;
-                const finalThumb = smallImage?.url ?? thumbLink;
+                // Typed links are downloaded too, so the post keeps working if the original image is deleted
+                const hosted = await rehostImages([bigImage ? null : imageLink, smallImage ? null : thumbLink], { base: 'say-link' });
+                files.push(...hosted.files);
+                const finalImage = bigImage?.url ?? hosted.map.get(imageLink) ?? imageLink;
+                const finalThumb = smallImage?.url ?? hosted.map.get(thumbLink) ?? thumbLink;
                 if (finalImage) embed.setImage(finalImage);
                 if (finalThumb) embed.setThumbnail(finalThumb);
 

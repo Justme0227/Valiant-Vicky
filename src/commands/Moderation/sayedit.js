@@ -9,6 +9,7 @@ import {
 import { logEvent } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
+import { rehostImages } from '../../utils/imageHost.js';
 import { DEFAULT_COLOR, input, isUrl, note, parseColor, reupload } from './say.js';
 
 const MODAL_WAIT_MS = 15 * 60_000;
@@ -113,7 +114,11 @@ export default {
                 embed.setTitle(title || null).setDescription(body.trim() ? body : null).setFooter(footer || null);
                 if (bigImage) embed.setImage(bigImage.url);
                 else if (removeImage) embed.setImage(null);
-                else if (imageText) embed.setImage(imageText);
+                else if (imageText) {
+                    const hosted = await rehostImages([imageText], { base: 'say-link' });
+                    files.push(...hosted.files);
+                    embed.setImage(hosted.map.get(imageText) ?? imageText);
+                }
                 if (smallImage) embed.setThumbnail(smallImage.url);
 
                 const data = embed.toJSON();
