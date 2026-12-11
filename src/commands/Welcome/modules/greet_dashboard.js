@@ -18,11 +18,13 @@ import {
     TextDisplayBuilder,
 } from 'discord.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
-import { successEmbed } from '../../../utils/embeds.js';
+import { errorEmbed, successEmbed } from '../../../utils/embeds.js';
 import { logger } from '../../../utils/logger.js';
 import { TitanBotError, ErrorTypes, replyUserError } from '../../../utils/errorHandler.js';
 import { getWelcomeConfig, saveWelcomeConfig } from '../../../utils/database.js';
 import { botHasPermission } from '../../../utils/permissionGuard.js';
+import { deleteBannerImage } from '../../../utils/welcomeLayout.js';
+import { downloadBannerAttachment } from '../../../utils/welcomeEditor.js';
 
 async function deferComponent(interaction) {
     if (interaction.deferred || interaction.replied) {
@@ -468,7 +470,7 @@ async function handleWelcomeImage(selectInteraction, rootInteraction, cfg, guild
         .setTitle('Set Welcome Image');
 
     const imageHint = new TextDisplayBuilder()
-        .setContent('Provide a direct image URL **or** upload a file below. If both are given, the uploaded file takes priority. Leave the URL blank and skip the upload to remove the image.');
+        .setContent('Provide a direct image URL **or** upload a file below. If both are given, the uploaded file takes priority. Uploaded files are stored by the bot. Leave the URL blank and skip the upload to remove the image completely.');
 
     const urlLabel = new LabelBuilder()
         .setLabel('Image URL (optional)')
@@ -509,29 +511,50 @@ async function handleWelcomeImage(selectInteraction, rootInteraction, cfg, guild
 
     if (!submitted) return;
 
-    const uploadedFiles = submitted.fields.getUploadedFiles('image_upload');
-    let imageUrl = uploadedFiles?.at(0)?.url ?? submitted.fields.getTextInputValue('image_input').trim();
+    await submitted.deferReply({ flags: MessageFlags.Ephemeral });
 
-    if (imageUrl) {
+    const uploaded = submitted.fields.getUploadedFiles('image_upload')?.at(0) ?? null;
+    const typedUrl = submitted.fields.getTextInputValue('image_input').trim();
+    const oldFile = cfg.welcomeImageFile ?? null;
+    let result;
+
+    if (uploaded) {
+        // An uploaded file is downloaded and kept in the database, so it never depends on the Discord link
+        // (which dies when the original message or file is deleted).
         try {
-            new URL(imageUrl);
-            if (!['http:', 'https:'].includes(new URL(imageUrl).protocol)) {
-                await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'Image URL must start with `http://` or `https://`.' });
-                return;
-            }
-        } catch {
-            await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'Please provide a valid image URL.' });
+            const banner = await downloadBannerAttachment(uploaded);
+            cfg.welcomeImageData = Buffer.from(banner.buffer).toString('base64');
+            cfg.welcomeImage = null;
+            cfg.welcomeImageFile = null;
+            result = 'Your uploaded image is saved.';
+        } catch (error) {
+            await submitted.editReply({ embeds: [errorEmbed('Image not saved', error?.message || 'I could not read that image.')] });
             return;
         }
+    } else if (typedUrl) {
+        let valid = false;
+        try { valid = ['http:', 'https:'].includes(new URL(typedUrl).protocol); } catch { /* invalid */ }
+        if (!valid) {
+            await submitted.editReply({ embeds: [errorEmbed('Image not saved', 'Please give a valid image link starting with `https://`.')] });
+            return;
+        }
+        // A link replaces anything that was stored before, so an old copy can't come back later
+        cfg.welcomeImage = typedUrl;
+        cfg.welcomeImageData = null;
+        cfg.welcomeImageFile = null;
+        result = 'Your image link is saved.';
+    } else {
+        // Removing = remove EVERY saved copy (link, stored upload and old file)
+        cfg.welcomeImage = null;
+        cfg.welcomeImageData = null;
+        cfg.welcomeImageFile = null;
+        result = 'The welcome image was removed completely.';
     }
 
-    cfg.welcomeImage = imageUrl || null;
     await saveWelcomeConfig(client, guildId, cfg);
+    if (oldFile && !cfg.welcomeImageFile) await deleteBannerImage(oldFile);
 
-    await submitted.reply({
-        embeds: [successEmbed('Welcome Image Updated', `Image ${imageUrl ? 'updated' : 'removed'} successfully.`)],
-        flags: MessageFlags.Ephemeral,
-    });
+    await submitted.editReply({ embeds: [successEmbed('Welcome Image Updated', result)] });
 
     await refreshDashboard(rootInteraction, cfg, guildId);
 }

@@ -29,6 +29,16 @@ import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { logger } from '../../utils/logger.js';
 import { getColor } from '../../config/bot.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from '../../utils/emojiResolver.js';
+import {
+    PREVIEW_PREFIX,
+    buildRows,
+    handleManager,
+    hasReply,
+    renderManager,
+    rowsNeeded,
+    saveHiddenMessage,
+    MAX_ROWS,
+} from '../../utils/hiddenComponents.js';
 
 /*
  * /embedbuilder — build and post classic embeds OR Components V2 containers.
@@ -120,7 +130,7 @@ function freshBlock() {
         fields: [],
     };
 }
-const freshState = (format) => ({ format, channelId: null, blocks: [freshBlock()], active: 0 });
+const freshState = (format) => ({ format, channelId: null, blocks: [freshBlock()], active: 0, components: [] });
 
 const blockEmpty = (b) => !b.title && !b.description && !b.fields.length && !b.author?.name && !b.footer?.text && !b.images.length && !b.thumbnail;
 const blockName = (b, i) => `${i + 1}. ${b.title ? trunc(b.title.replace(/\n/g, ' '), 60) : b.description ? trunc(b.description.replace(/\n/g, ' '), 60) : '(empty)'}`;
@@ -298,16 +308,19 @@ function limitProblems(state, resolved) {
         const size = state.blocks.reduce((n, b, i) => n + containerTextSize(b, resolved[i]), 0);
         if (size > V2_TEXT_LIMIT) p.push(`All containers together use ${size}/${V2_TEXT_LIMIT} characters`);
         const count = state.blocks.reduce((n, b, i) => n + countComponents(buildContainer(b, resolved[i]).toJSON()), 0);
-        if (count > V2_COMPONENT_LIMIT) p.push(`Too many parts (${count}/${V2_COMPONENT_LIMIT}) — remove a container, image or field`);
+        const rowParts = buildRows(state.components ?? []).reduce((n, r) => n + countComponents(r.toJSON()), 0);
+        if (count + rowParts > V2_COMPONENT_LIMIT) p.push(`Too many parts (${count + rowParts}/${V2_COMPONENT_LIMIT}) — remove a container, image, field, button or menu`);
     }
+    if (rowsNeeded(state.components ?? []) > MAX_ROWS) p.push(`Too many buttons/menus (max ${MAX_ROWS} rows)`);
     return p;
 }
 
 /** Exactly what gets posted (also used by Preview All). */
-function messagePayload(state, resolved) {
+function messagePayload(state, resolved, { preview = false } = {}) {
     const live = state.blocks.map((b, i) => [b, resolved[i]]).filter(([b]) => !blockEmpty(b));
-    if (state.format === 'embed') return { embeds: live.map(([b, c]) => buildEmbed(b, c)) };
-    return { components: live.map(([b, c]) => buildContainer(b, c)), flags: MessageFlags.IsComponentsV2 };
+    const rows = buildRows(state.components ?? [], preview ? { idPrefix: PREVIEW_PREFIX } : undefined);
+    if (state.format === 'embed') return { embeds: live.map(([b, c]) => buildEmbed(b, c)), ...(rows.length ? { components: rows } : {}) };
+    return { components: [...live.map(([b, c]) => buildContainer(b, c)), ...rows], flags: MessageFlags.IsComponentsV2 };
 }
 
 // ---------------------------------------------------------------------------
@@ -332,6 +345,7 @@ function panelText(session, resolved, problems) {
         `**Author** › ${b.author?.name ? safeCode(b.author.name, 30) : '`Not set`'} · **Footer** › ${b.footer?.text ? safeCode(b.footer.text, 30) : '`Not set`'}`,
         `**Thumbnail** › ${b.thumbnail ? '✅ Set' : '`Not set`'} · **Large images** › ${b.images.length ? `✅ ${b.images.length}` : '`None`'}`,
         `**Fields** › ${b.fields.length} / ${MAX_FIELDS} · **Size (all)** › ${totalSize}`,
+        `**Components** › ${s.components.length ? `🧩 ${s.components.length} (${s.components.filter((x) => x.kind === 'button').length} button(s), ${s.components.filter((x) => x.kind === 'select').length} menu(s))` : '`None`'}`,
         `**Last channel** › ${s.channelId ? `<#${s.channelId}>` : '`None yet`'}`,
     ];
     const warnings = resolved.flatMap((r) => r.warnings);
@@ -339,6 +353,8 @@ function panelText(session, resolved, problems) {
     if (warnings.length > 5) notes.push(`⚠️ …and ${warnings.length - 5} more emoji warning(s)`);
     if (s.format === 'embed' && b.images.length > 1) notes.push('ℹ️ Embeds show only the first large image (containers show all)');
     if (s.format === 'container' && b.fields.some((f) => f.inline)) notes.push('ℹ️ Inline fields are shown stacked in containers');
+    const unset = s.components.filter((x) => (x.kind === 'button' ? !hasReply(x.reply) : x.options.some((o) => !hasReply(o.reply)))).length;
+    if (unset) notes.push(`⚠️ ${unset} button/menu ${unset === 1 ? 'has' : 'have'} no hidden message yet (open **Components** to set it)`);
     if (s.blocks.length > 1) notes.push('ℹ️ The live preview shows the selected one — press **Preview All** to see the whole message');
     return `${lines.join('\n')}${notes.length ? `\n\n${notes.join('\n')}` : ''}${session.status ? `\n\n${session.status}` : ''}`;
 }
@@ -402,13 +418,26 @@ function controlRows(session) {
         new ActionRowBuilder().addComponents(
             btn('post', 'Post', ButtonStyle.Success),
             btn('previewall', 'Preview All', ButtonStyle.Primary),
+            btn('components', `Components${s.components.length ? ` (${s.components.length})` : ''}`, ButtonStyle.Primary),
             btn('reset', 'Reset Everything', ButtonStyle.Danger),
             btn('close', 'Close', ButtonStyle.Secondary),
         ),
     ];
 }
 
+function managerContext(session) {
+    const cm = (session.cm ??= { state: { selected: null, option: null }, status: null });
+    cm.prefix = `${PREFIX}:${session.sid}`;
+    cm.format = session.state.format;
+    cm.items = session.state.components;
+    cm.title = 'Embed Builder — Components';
+    cm.backLabel = 'Back to builder';
+    cm.touch = (m) => { session.lastInteraction = m; };
+    return cm;
+}
+
 function renderDashboard(session) {
+    if (session.view === 'components') return renderManager(managerContext(session));
     const s = session.state;
     const resolved = resolveAll(s, session.ctx);
     const problems = limitProblems(s, resolved);
@@ -776,7 +805,17 @@ async function handlePost(session, i) {
     const extra = external && !channel.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.UseExternalEmojis)
         ? '\n⚠️ I lack **Use External Emojis** there, so emojis from other servers may show as text'
         : '';
-    session.status = `✅ Posted to <#${channel.id}>: [jump to message](${sent.url})${extra}`;
+    let savedNote = '';
+    if (s.components.length) {
+        try {
+            await saveHiddenMessage(m.client, guild.id, sent.id, channel.id, s.components);
+            savedNote = `\n🧩 ${s.components.length} button/menu item(s) are live. Edit their hidden messages any time with \`/hiddenreply\`.`;
+        } catch (error) {
+            logger.error('[EmbedBuilder] could not save hidden messages:', error);
+            savedNote = '\n⚠️ The message was posted, but I could not save its hidden messages, so the buttons will say they are not set up.';
+        }
+    }
+    session.status = `✅ Posted to <#${channel.id}>: [jump to message](${sent.url})${extra}${savedNote}`;
     logger.info(`[EmbedBuilder] ${m.user.tag} posted ${s.blocks.length} ${unit(s)}(s) in #${channel.name} (${guild.id})`);
     return m.editReply(renderDashboard(session));
 }
@@ -789,7 +828,7 @@ async function handlePreviewAll(session, i) {
     if (problems.length) {
         return i.reply({ content: `This can't be posted yet:\n${problems.map((p) => `• ${p}`).join('\n')}`, flags: MessageFlags.Ephemeral });
     }
-    const payload = messagePayload(s, resolved);
+    const payload = messagePayload(s, resolved, { preview: true });
     return i.reply({ ...payload, flags: (payload.flags ?? 0) | MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 }
 
@@ -826,6 +865,16 @@ async function handleEmojiHelp(session, i) {
 async function handleAction(session, i, action) {
     const s = session.state;
     const b = activeBlock(s);
+
+    if (action.startsWith('cm_')) {
+        const result = await handleManager(managerContext(session), i, i.customId);
+        if (result === 'back') {
+            session.view = null;
+            session.status = session.state.components.length ? `✅ ${session.state.components.length} component(s) will be added when you post` : null;
+            return i.update(renderDashboard(session));
+        }
+        return;
+    }
 
     switch (action) {
         case 'pick_embed':
@@ -897,6 +946,11 @@ async function handleAction(session, i, action) {
             applyModal(session, 'editfield', m, idx);
             return m.update(renderDashboard(session));
         }
+
+        case 'components':
+            session.view = 'components';
+            managerContext(session).status = null;
+            return i.update(renderDashboard(session));
 
         case 'post':
             return handlePost(session, i);
