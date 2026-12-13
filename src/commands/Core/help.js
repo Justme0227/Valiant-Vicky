@@ -2,17 +2,19 @@ import {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
-    EmbedBuilder,
+    ContainerBuilder,
     MessageFlags,
     PermissionFlagsBits,
+    SeparatorBuilder,
+    SeparatorSpacingSize,
     SlashCommandBuilder,
     StringSelectMenuBuilder,
+    TextDisplayBuilder,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
-import { RichEmbed } from '../../utils/richEmbed.js';
 
 const IDLE_MS = 5 * 60_000;
-const COLOR = 0x5865f2;
+const COLOR = 0xf1c40f;
 const OVERVIEW = 'overview';
 
 // Commands used outside this channel get a hidden "go to <channel>" notice instead.
@@ -119,67 +121,114 @@ function collectCommands(client, interaction) {
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-function overviewEmbed(guild, groups, total) {
-    const embed = new RichEmbed()
-        .setColor(COLOR)
-        .setTitle(`📖 ${guild?.name ?? 'Server'} — Commands`)
-        .setDescription([
-            '📂 Pick a category in the menu below to see what every command does.',
-            '🔒 Staff commands are hidden unless you have the permission for them.',
-            '🙈 Only you can see this menu — press **🌍 Make public** to share it with the channel.',
-            '',
-            '🪙 **Coins & Games** also work with a short `?` prefix: `?bal` · `?cf 100 t` · `?lb` · `?trivia` · `?memory`. Type `?eco` for the full list.',
-        ].join('\n'))
-        .setFooter({ text: `${guild?.name ?? 'Server'} • ${total} commands` })
-        .setTimestamp();
+const text = (content) => new TextDisplayBuilder().setContent(content);
+const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 
-    for (const [key, list] of groups.slice(0, 24)) {
-        const { name, icon } = categoryInfo(key);
-        embed.addFields({
-            name: `${icon} ${name} (${list.length})`,
-            value: clip(list.map((c) => `${emojiFor(c.name, key)} \`/${c.name}\``).join('  ·  '), 1024),
-        });
+/** Splits lines into text blocks that stay under `max` characters each (one block per container section). */
+function chunkLines(lines, max) {
+    const chunks = [];
+    let current = '';
+    for (const line of lines) {
+        if (current && current.length + line.length + 1 > max) {
+            chunks.push(current);
+            current = '';
+        }
+        current += (current ? '\n' : '') + line;
     }
-    return embed;
+    if (current) chunks.push(current);
+    return chunks;
 }
 
-function categoryEmbed(guild, key, list) {
+/** The home card: one tidy section per category. */
+function overviewCard(guild, groups, total, rows) {
+    const shown = groups.slice(0, 24);
+    // Discord allows ~4000 characters of text per message: share it between the categories
+    const perCategory = Math.max(70, Math.min(420, Math.floor(3000 / Math.max(shown.length, 1))));
+    const container = new ContainerBuilder()
+        .setAccentColor(COLOR)
+        .addTextDisplayComponents(text([
+            `# 📖 ${guild?.name ?? 'Server'} — Commands`,
+            '📂 Pick a category in the menu at the bottom to see what every command does.',
+            '🔒 Staff commands stay hidden unless you have the permission for them.',
+            '🪙 Coins & Games also work with a short `?` prefix, e.g. `?bal` · `?cf 100 t` · `?lb`. Type `?eco` for the full list.',
+        ].join('\n')))
+        .addSeparatorComponents(sep());
+
+    shown.forEach(([key, list], index) => {
+        const { name, icon } = categoryInfo(key);
+        container.addTextDisplayComponents(text([
+            `### ${icon} ${name} (${list.length})`,
+            clip(list.map((c) => `\`/${c.name}\``).join(' · '), perCategory),
+        ].join('\n')));
+        // Keep the card under Discord's 40-component limit
+        if (shown.length <= 12 && index < shown.length - 1) container.addSeparatorComponents(sep());
+    });
+
+    container
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text(`-# ${guild?.name ?? 'Server'} • ${total} commands`));
+    for (const row of rows) container.addActionRowComponents(row);
+    return container;
+}
+
+/** One category: every command with its sub-commands. */
+function categoryCard(guild, key, list, rows) {
     const { name, icon } = categoryInfo(key);
+    const extras = key === 'Economy' ? [
+        [
+            '### ⌨️ Short `?` commands',
+            '`?bal` (`?coins`) · balance   `?lb` · leaderboard',
+            '`?daily` · free coins   `?work` · do a shift',
+            '`?cf <amount> <h/t>` · coinflip   `?trivia` · `?memory`',
+            '`?mines` · `?bj` · `?slots <amount>` · games   `?stats` · gambling stats',
+            '`?pay @user <amount>` (`?give`) · give coins',
+            '`?duel @user <amount> [rps/dice/draw/horse] [rounds]`',
+            '`?shop` · `?inv` · `?nick <name>`',
+        ].join('\n'),
+        [
+            '### 🪙 How coins work',
+            'Everyone starts with **100 coins**. Win more from `/trivia` and `/memory`, or risk them on games. Spend them in `/shop` on roles and a nickname pass. Go too fast and the bot asks you to wait a few seconds.',
+        ].join('\n'),
+    ] : [];
+    const extraSize = extras.reduce((n, e) => n + e.length, 0);
+
     const lines = [];
     for (const command of list) {
         lines.push(`${emojiFor(command.name, key)} **\`/${command.name}\`** — ${command.description}`);
-        for (const sub of command.subs.slice(0, 12)) lines.push(`> ↳ \`/${sub.name}\` — ${sub.description}`);
-        if (command.subs.length > 12) lines.push(`> ↳ …and ${command.subs.length - 12} more`);
+        for (const sub of command.subs.slice(0, 10)) lines.push(`> ↳ \`/${sub.name}\` — ${sub.description}`);
+        if (command.subs.length > 10) lines.push(`> ↳ …and ${command.subs.length - 10} more`);
+    }
+    // Total text per message is limited, so trim the list if it is huge
+    const budget = Math.max(800, 3500 - extraSize);
+    let used = 0;
+    const fitted = [];
+    for (const line of lines) {
+        const safe = clip(line, 300);
+        if (used + safe.length + 1 > budget) { fitted.push('*…and more commands — ask staff or use the slash menu.*'); break; }
+        fitted.push(safe);
+        used += safe.length + 1;
     }
 
-    const embed = new RichEmbed()
-        .setColor(COLOR)
-        .setTitle(`${icon} ${name}`)
-        .setDescription(clip(lines.join('\n') || 'No commands here yet.', 4000))
-        .setFooter({ text: `${guild?.name ?? 'Server'} • ${list.length} command${list.length === 1 ? '' : 's'} • use the menu to switch category` })
-        .setTimestamp();
+    const container = new ContainerBuilder()
+        .setAccentColor(COLOR)
+        .addTextDisplayComponents(text([
+            `# ${icon} ${name}`,
+            `-# ${list.length} command${list.length === 1 ? '' : 's'} · use the menu below to switch category`,
+        ].join('\n')))
+        .addSeparatorComponents(sep());
 
-    if (key === 'Economy') {
-        embed.addFields(
-            {
-                name: '⌨️ Short `?` commands',
-                value: [
-                    '`?bal` (`?coins`) — your balance · `?lb` — leaderboard',
-                    '`?daily` — free coins every day · `?work` — do a shift for coins',
-                    '`?cf <amount> <h/t>` — coinflip · `?trivia [difficulty]` · `?memory`',
-                    '`?mines <amount> [mines]` · `?bj <amount>` · `?slots <amount>` — gambling games · `?stats` — gambling stats',
-                    '`?pay @user <amount>` (`?give`) — give coins to another member',
-                    '`?duel @user <amount> [rps/dice/draw/horse] [rounds]` — duel someone for coins',
-                    '`?shop` · `?inv` — shop and inventory · `?nick <name>` — change nickname',
-                ].join('\n'),
-            },
-            {
-                name: '🪙 How coins work',
-                value: 'Everyone starts with **100 coins**. Win more from `/trivia` (30–200 coins) and `/memory`, or risk them on `/coinflip`. Spend them in `/shop` on roles and a nickname pass. Play as much as you like — if you go too fast, the bot tells you to wait a few seconds.',
-            },
-        );
-    }
-    return embed;
+    const chunks = chunkLines(fitted.length ? fitted : ['No commands here yet.'], 1500);
+    chunks.forEach((chunk, i) => {
+        container.addTextDisplayComponents(text(chunk));
+        if (i < chunks.length - 1) container.addSeparatorComponents(sep());
+    });
+    for (const extra of extras) container.addSeparatorComponents(sep()).addTextDisplayComponents(text(extra));
+
+    container
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text(`-# ${guild?.name ?? 'Server'}`));
+    for (const row of rows) container.addActionRowComponents(row);
+    return container;
 }
 
 function menuRow(sid, groups, selected = OVERVIEW) {
@@ -206,7 +255,7 @@ export async function createInitialHelpMenu(client, interaction = null) {
     const groups = collectCommands(client, interaction);
     const total = groups.reduce((n, [, list]) => n + list.length, 0);
     const guild = interaction?.guild ?? null;
-    return { embeds: [overviewEmbed(guild, groups, total)], components: [] };
+    return { embeds: [], components: [overviewCard(guild, groups, total, [])] };
 }
 
 export default {
@@ -220,12 +269,12 @@ export default {
         try {
             // Anywhere except the help channel: a hidden notice pointing to it
             if (interaction.channelId !== HELP_CHANNEL_ID && interaction.channel?.id !== HELP_CHANNEL_ID) {
-                const notice = new RichEmbed()
-                    .setColor(COLOR)
-                    .setTitle('📖 Help lives in another channel')
-                    .setDescription(`🧭 This command goes to <#${HELP_CHANNEL_ID}>.\nHead over there and run \`/help\` to see every command!`)
-                    .setTimestamp();
-                return await interaction.reply({ embeds: [notice], flags: MessageFlags.Ephemeral });
+                const notice = new ContainerBuilder().setAccentColor(COLOR).addTextDisplayComponents(text([
+                    '# 📖 Help lives in another channel',
+                    `🧭 This command goes to <#${HELP_CHANNEL_ID}>.`,
+                    'Head over there and run `/help` to see every command!',
+                ].join('\n')));
+                return await interaction.reply({ components: [notice], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
             }
 
             const groups = collectCommands(client, interaction);
@@ -234,11 +283,11 @@ export default {
             const viewerId = interaction.user.id;
             const isPrefix = Boolean(interaction.isPrefix);
 
-            const currentEmbed = (choice) => {
+            const card = (choice, rows) => {
                 const list = groups.find(([key]) => key === choice)?.[1];
                 return choice === OVERVIEW || !list
-                    ? overviewEmbed(interaction.guild, groups, total)
-                    : categoryEmbed(interaction.guild, choice, list);
+                    ? overviewCard(interaction.guild, groups, total, rows)
+                    : categoryCard(interaction.guild, choice, list, rows);
             };
             const publicRow = () => new ActionRowBuilder().addComponents(
                 new ButtonBuilder().setCustomId(`help-${sid}-public`).setLabel('Make public').setEmoji('🌍').setStyle(ButtonStyle.Success),
@@ -246,9 +295,8 @@ export default {
 
             let selected = OVERVIEW;
             const response = await interaction.reply({
-                embeds: [currentEmbed(OVERVIEW)],
-                components: isPrefix ? [menuRow(sid, groups)] : [menuRow(sid, groups), publicRow()],
-                flags: MessageFlags.Ephemeral,
+                components: [card(OVERVIEW, isPrefix ? [menuRow(sid, groups)] : [menuRow(sid, groups), publicRow()])],
+                flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
                 withResponse: true,
             });
             const message = response?.resource?.message ?? (await interaction.fetchReply());
@@ -267,19 +315,19 @@ export default {
                         if (i.customId === `help-${sid}-public`) {
                             await i.deferUpdate();
                             const copy = await interaction.channel.send({
-                                embeds: [currentEmbed(selected)],
-                                components: [menuRow(sid, groups, selected)],
+                                components: [card(selected, [menuRow(sid, groups, selected)])],
+                                flags: MessageFlags.IsComponentsV2,
                                 allowedMentions: { parse: [] },
                             });
                             collector.stop('public');
-                            attach(copy, `${id}-pub`, () => copy.edit({ components: [] }).catch(() => {}));
-                            await i.editReply({ content: '🌍 Posted publicly in the channel!', embeds: [], components: [] });
+                            attach(copy, `${id}-pub`, () => copy.edit({ components: [card(selected, [])] }).catch(() => {}));
+                            await i.editReply({ components: [new ContainerBuilder().setAccentColor(COLOR).addTextDisplayComponents(text('🌍 Posted publicly in the channel!'))] });
                             return;
                         }
                         selected = i.values[0];
                         const rows = [menuRow(sid, groups, selected)];
                         if (id === 'private' && !isPrefix) rows.push(publicRow());
-                        await i.update({ embeds: [currentEmbed(selected)], components: rows });
+                        await i.update({ components: [card(selected, rows)] });
                     } catch (error) {
                         if (error?.code === 10062 || error?.code === 40060) return;
                         logger.error('[Help] menu failed:', error);
@@ -288,7 +336,7 @@ export default {
                 collector.on('end', (_c, reason) => { if (reason !== 'public') onEnd(); });
             };
 
-            attach(message, 'private', () => { interaction.editReply({ components: [] }).catch(() => {}); });
+            attach(message, 'private', () => { interaction.editReply({ components: [card(selected, [])] }).catch(() => {}); });
         } catch (error) {
             logger.error('[Help] /help failed:', error);
             const payload = { content: '❌ Something went wrong. Please try again.', flags: MessageFlags.Ephemeral };
