@@ -23,9 +23,9 @@ export const botConfig = {
     // 5 = Competing
     activities: [
       {
-        name: "Custom Status", // required by Discord API, not shown in the client
-        state: "Monitoring Valhalla",     // this is what people actually see
-        type: 4,               // Custom
+        name: "PV | Booga SMP", // required by Discord API, not shown in the client
+        state: "Primo Victoria top 1 clan",     // this is what people actually see
+        type: 5,               // Custom
       },
     ],
   },
