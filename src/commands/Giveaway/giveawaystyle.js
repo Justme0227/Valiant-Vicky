@@ -24,7 +24,7 @@ import {
     ASSET_KEYS,
     DEFAULT_TEMPLATE,
     GOLD,
-    MAX_ASSET_BYTES,
+    MAX_ASSET_BYTES, MAX_VIDEO_BYTES, VIDEO_EXT,
     MAX_FIELDS,
     buildAssetFiles,
     getTemplate,
@@ -36,7 +36,7 @@ import {
 
 const IDLE_MS = 10 * 60_000;
 const MODAL_MS = 10 * 60_000;
-const MAX_TOTAL_B64 = 16 * 1024 * 1024;
+const MAX_TOTAL_B64 = 24 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // small helpers
@@ -79,7 +79,7 @@ async function applyImage(t, key, urlText, file) {
         if (buffer.length > MAX_ASSET_BYTES) return 'an image is bigger than 5 MB';
         const next = { ...t.assets, [key]: { ext, b64: buffer.toString('base64') } };
         const total = Object.values(next).reduce((n, a) => n + (a?.b64?.length ?? 0), 0);
-        if (total > MAX_TOTAL_B64) return 'the images together are too big (16 MB max)';
+        if (total > MAX_TOTAL_B64) return 'the images together are too big (24 MB max)';
         t.assets = next;
         return null;
     } catch (error) {
@@ -119,7 +119,7 @@ function mainRows(sid, t) {
     if (t.ticketChannelId) channel.setDefaultChannels(t.ticketChannelId);
     return [
         new ActionRowBuilder().addComponents(b('text', 'Text'), b('look', 'Colors and images'), b('icons', 'Icons and footer'), b('fields', 'Fields'), b('reqs', 'Requirements')),
-        new ActionRowBuilder().addComponents(b('anim', 'Draw and claim'), b('editors', 'Editors'), b('preview', 'Preview', ButtonStyle.Primary)),
+        new ActionRowBuilder().addComponents(b('video', 'Video'), b('anim', 'Draw and claim'), b('editors', 'Editors'), b('preview', 'Preview', ButtonStyle.Primary)),
         new ActionRowBuilder().addComponents(roles),
         new ActionRowBuilder().addComponents(channel),
     ];
@@ -149,6 +149,13 @@ function editorsView(sid, t) {
 // ---------------------------------------------------------------------------
 
 const MODALS = {
+    video: (t) => new ModalBuilder().setTitle('Giveaway video').addLabelComponents(
+        fileLabel('video_file', 'Upload a video (mp4, mov or webm, 6 MB max)'),
+        radioLabel('video_remove', 'Current video', [
+            { label: t.assets.video ? 'Keep the current video' : 'No video yet', value: 'keep', default: true },
+            { label: 'Remove the video', value: 'remove' },
+        ]),
+    ),
     text: (t) => new ModalBuilder().setTitle('Giveaway text').addLabelComponents(
         textLabel('title', 'Title', { value: t.title, max: 256, description: 'Use {prize} to show the prize' }),
         textLabel('description', 'Description', { value: t.description, max: 2000, style: TextInputStyle.Paragraph, description: 'Shown while the giveaway is running' }),
@@ -241,6 +248,28 @@ async function applyModal(kind, m, t) {
         const messages = Number(readText(m, 'messages') || 0);
         if (Number.isInteger(messages) && messages >= 0 && messages <= 1000) t.minMessages = messages;
         else problems.push('messages must be a number from 0 to 1000');
+    } else if (kind === 'video') {
+        const file = readFile(m, 'video_file');
+        if (file) {
+            if (!/^video\//.test(file.contentType ?? '') && !VIDEO_EXT.test(file.name ?? '')) problems.push(`${file.name} is not a video`);
+            else if ((file.size ?? 0) > MAX_VIDEO_BYTES) problems.push('the video is bigger than 6 MB');
+            else {
+                try {
+                    const res = await fetch(file.url, { signal: AbortSignal.timeout(30_000) });
+                    const buffer = Buffer.from(await res.arrayBuffer());
+                    if (!res.ok) problems.push('could not download the video');
+                    else if (buffer.length > MAX_VIDEO_BYTES) problems.push('the video is bigger than 6 MB');
+                    else {
+                        const ext = (file.name?.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase() || 'mp4';
+                        t.assets = { ...t.assets, video: { ext, b64: buffer.toString('base64') } };
+                    }
+                } catch (error) {
+                    problems.push(`could not use that video (${error.message})`);
+                }
+            }
+        } else if (readRadio(m, 'video_remove') === 'remove') {
+            delete t.assets.video;
+        }
     } else if (kind === 'anim') {
         const seconds = Number(readText(m, 'seconds'));
         if (Number.isFinite(seconds) && seconds >= 5 && seconds <= 600) t.animationSeconds = Math.round(seconds);

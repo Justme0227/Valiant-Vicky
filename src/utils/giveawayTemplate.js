@@ -13,9 +13,11 @@ import { RichEmbed } from './richEmbed.js';
  */
 
 export const GOLD = 0xf1c40f;
-export const ASSET_KEYS = ['image', 'thumbnail', 'authorIcon', 'footerIcon'];
-const ASSET_FILE = { image: 'gw-image', thumbnail: 'gw-thumb', authorIcon: 'gw-author', footerIcon: 'gw-footer' };
+export const ASSET_KEYS = ['image', 'thumbnail', 'authorIcon', 'footerIcon', 'video'];
+const ASSET_FILE = { image: 'gw-image', thumbnail: 'gw-thumb', authorIcon: 'gw-author', footerIcon: 'gw-footer', video: 'gw-video' };
 export const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 6 * 1024 * 1024;
+export const VIDEO_EXT = /\.(mp4|mov|webm|m4v)$/i;
 export const MAX_FIELDS = 5;
 
 export const DEFAULT_TEMPLATE = {

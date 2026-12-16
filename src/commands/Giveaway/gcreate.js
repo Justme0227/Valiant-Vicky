@@ -14,7 +14,7 @@ import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { downloadImage } from '../../utils/imageHost.js';
 import { trackGiveaway } from '../../utils/giveawayMessages.js';
-import { getTemplate, canCustomizeLook, makeLook, buildAssetFiles, MAX_ASSET_BYTES } from '../../utils/giveawayTemplate.js';
+import { getTemplate, canCustomizeLook, makeLook, buildAssetFiles, MAX_ASSET_BYTES, MAX_VIDEO_BYTES, VIDEO_EXT } from '../../utils/giveawayTemplate.js';
 
 import { botConfig } from '../../config/bot.js';
 
@@ -22,7 +22,23 @@ const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
 
 /** Options that change how the giveaway looks or who can enter: only the people the owner picked may use them. */
-const CUSTOM_OPTIONS = ['title', 'description', 'color', 'footer', 'requirements', 'required_role', 'min_days', 'min_messages', 'message_channel', 'image', 'thumbnail'];
+const CUSTOM_OPTIONS = ['title', 'description', 'color', 'footer', 'requirements', 'required_role', 'min_days', 'min_messages', 'message_channel', 'image', 'thumbnail', 'video'];
+
+async function readVideo(attachment) {
+    if (!attachment) return null;
+    if (!/^video\//.test(attachment.contentType ?? '') && !VIDEO_EXT.test(attachment.name ?? '')) {
+        throw new TitanBotError('Not a video', ErrorTypes.VALIDATION, `${attachment.name} is not a video.`, {});
+    }
+    if ((attachment.size ?? 0) > MAX_VIDEO_BYTES) {
+        throw new TitanBotError('Video too big', ErrorTypes.VALIDATION, `${attachment.name} is bigger than 6 MB.`, {});
+    }
+    const res = await fetch(attachment.url, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new TitanBotError('Video download failed', ErrorTypes.VALIDATION, `Could not read ${attachment.name}.`, {});
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > MAX_VIDEO_BYTES) throw new TitanBotError('Video too big', ErrorTypes.VALIDATION, `${attachment.name} is bigger than 6 MB.`, {});
+    const ext = (attachment.name?.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase() || 'mp4';
+    return { buffer, ext };
+}
 
 async function readImage(attachment) {
     if (!attachment) return null;
@@ -80,6 +96,7 @@ export default {
         .addChannelOption((o) => o.setName('message_channel').setDescription('Editors only: the messages must be sent in this channel').addChannelTypes(ChannelType.GuildText))
         .addAttachmentOption((o) => o.setName('image').setDescription('Editors only: a different big image'))
         .addAttachmentOption((o) => o.setName('thumbnail').setDescription('Editors only: a different small image'))
+        .addAttachmentOption((o) => o.setName('video').setDescription('Editors only: a video to show under the giveaway'))
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
     async execute(interaction) {
@@ -162,6 +179,7 @@ export default {
         const imageOverrides = {
             image: await readImage(interaction.options.getAttachment('image')),
             thumbnail: await readImage(interaction.options.getAttachment('thumbnail')),
+            video: await readVideo(interaction.options.getAttachment('video')),
         };
         const { files, names } = buildAssetFiles(template, imageOverrides);
 
