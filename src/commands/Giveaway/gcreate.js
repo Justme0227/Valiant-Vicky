@@ -13,6 +13,7 @@ import {
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { downloadImage } from '../../utils/imageHost.js';
+import { trackGiveaway } from '../../utils/giveawayMessages.js';
 import { getTemplate, canCustomizeLook, makeLook, buildAssetFiles, MAX_ASSET_BYTES } from '../../utils/giveawayTemplate.js';
 
 import { botConfig } from '../../config/bot.js';
@@ -21,7 +22,7 @@ const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
 
 /** Options that change how the giveaway looks or who can enter: only the people the owner picked may use them. */
-const CUSTOM_OPTIONS = ['title', 'description', 'color', 'footer', 'requirements', 'required_role', 'min_days', 'image', 'thumbnail'];
+const CUSTOM_OPTIONS = ['title', 'description', 'color', 'footer', 'requirements', 'required_role', 'min_days', 'min_messages', 'message_channel', 'image', 'thumbnail'];
 
 async function readImage(attachment) {
     if (!attachment) return null;
@@ -75,6 +76,8 @@ export default {
         .addStringOption((o) => o.setName('requirements').setDescription('Editors only: extra requirements shown on the giveaway (separate with ;)').setMaxLength(500))
         .addRoleOption((o) => o.setName('required_role').setDescription('Editors only: members need this role to enter'))
         .addIntegerOption((o) => o.setName('min_days').setDescription('Editors only: members must be in the server this many days').setMinValue(0).setMaxValue(365))
+        .addIntegerOption((o) => o.setName('min_messages').setDescription('Editors only: messages members must send while the giveaway runs').setMinValue(0).setMaxValue(1000))
+        .addChannelOption((o) => o.setName('message_channel').setDescription('Editors only: the messages must be sent in this channel').addChannelTypes(ChannelType.GuildText))
         .addAttachmentOption((o) => o.setName('image').setDescription('Editors only: a different big image'))
         .addAttachmentOption((o) => o.setName('thumbnail').setDescription('Editors only: a different small image'))
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -153,6 +156,9 @@ export default {
         const roleIds = [...new Set([...template.requiredRoleIds, ...(interaction.options.getRole('required_role') ? [interaction.options.getRole('required_role').id] : [])])];
         const minDays = Math.max(template.minDays || 0, interaction.options.getInteger('min_days') ?? 0);
 
+        const minMessages = Math.max(template.minMessages || 0, interaction.options.getInteger('min_messages') ?? 0);
+        const messageChannelId = interaction.options.getChannel('message_channel')?.id ?? null;
+
         const imageOverrides = {
             image: await readImage(interaction.options.getAttachment('image')),
             thumbnail: await readImage(interaction.options.getAttachment('thumbnail')),
@@ -174,7 +180,7 @@ export default {
             ended: false,
             createdAt: new Date().toISOString(),
             look: makeLook(template, overrides, names),
-            requirements: { roleIds, minDays },
+            requirements: { roleIds, minDays, minMessages, messageChannelId: minMessages > 0 ? messageChannelId : null },
         };
 
         const embed = createGiveawayEmbed(initialGiveawayData, "active");
@@ -188,6 +194,7 @@ export default {
         });
 
         initialGiveawayData.messageId = giveawayMessage.id;
+        trackGiveaway(initialGiveawayData);
         const saved = await saveGiveaway(
             interaction.client,
             interaction.guildId,

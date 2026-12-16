@@ -104,7 +104,7 @@ function summaryEmbed(t, guild) {
         .addFields(
             { name: 'Text', value: [`Title: ${clip(t.title || '(none)', 80)}`, `Description: ${clip((t.description || '(none)').replace(/\n/g, ' '), 120)}`, `Author: ${t.authorName || '(none)'}`, `Footer: ${t.footer || '(none)'}`, `Join button: ${t.buttonLabel}`].join('\n') },
             { name: 'Look', value: [`Color: ${hex(t.color)}`, `Images: ${assets.length ? assets.join(', ') : 'none'}`, `Timestamp: ${yesNo(t.showTimestamp)}`, `Extra fields: ${t.fields.length}`].join('\n'), inline: true },
-            { name: 'Requirements', value: [`Written lines: ${t.requirementLines.length}`, `Roles: ${roles}`, `In server for: ${t.minDays ? `${t.minDays}+ days` : 'no minimum'}`].join('\n'), inline: true },
+            { name: 'Requirements', value: [`Written lines: ${t.requirementLines.length}`, `Roles: ${roles}`, `In server for: ${t.minDays ? `${t.minDays}+ days` : 'no minimum'}`, `Messages needed: ${t.minMessages || 'none'}`].join('\n'), inline: true },
             { name: 'Winner draw and claim', value: [`Animation: ${t.animationSeconds} seconds`, `Claim button: ${t.claimLabel}`, `Tickets channel: ${t.ticketChannelId ? `<#${t.ticketChannelId}>` : 'not set'}`].join('\n') },
             { name: 'Editors (can change the look in /gcreate)', value: t.editors.users.length || t.editors.roles.length ? [...t.editors.users.map((id) => `<@${id}>`), ...t.editors.roles.map((id) => `<@&${id}>`)].join(' ').slice(0, 1024) : 'Nobody yet. Only you can.' },
         );
@@ -187,6 +187,7 @@ const MODALS = {
             description: 'One per line. Blank = none', placeholder: 'Follow the rules\nBe active in chat',
         }),
         textLabel('days', 'Days in the server needed (0 = none)', { value: String(t.minDays || 0), max: 3 }),
+        textLabel('messages', 'Messages to send during the giveaway (0 = none)', { value: String(t.minMessages || 0), max: 4, description: 'Counted by the bot from when the giveaway starts' }),
     ),
     anim: (t) => new ModalBuilder().setTitle('Winner draw and claim').addLabelComponents(
         textLabel('seconds', 'Animation length in seconds (5 to 600)', { value: String(t.animationSeconds), max: 3 }),
@@ -237,6 +238,9 @@ async function applyModal(kind, m, t) {
         const days = Number(readText(m, 'days') || 0);
         if (Number.isInteger(days) && days >= 0 && days <= 365) t.minDays = days;
         else problems.push('days must be a number from 0 to 365');
+        const messages = Number(readText(m, 'messages') || 0);
+        if (Number.isInteger(messages) && messages >= 0 && messages <= 1000) t.minMessages = messages;
+        else problems.push('messages must be a number from 0 to 1000');
     } else if (kind === 'anim') {
         const seconds = Number(readText(m, 'seconds'));
         if (Number.isFinite(seconds) && seconds >= 5 && seconds <= 600) t.animationSeconds = Math.round(seconds);

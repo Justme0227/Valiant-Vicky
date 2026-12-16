@@ -1,3 +1,4 @@
+import { countGiveawayMessage } from '../utils/giveawayMessages.js';
 import { Events } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { getLevelingConfig, getUserLevelData } from '../services/leveling/leveling.js';
@@ -30,6 +31,9 @@ export default {
       if (message.author.bot || !message.guild) return;
 
       logger.debug(`Message received from ${message.author.tag}: ${message.content}`);
+
+      // Counts messages for giveaways that have a message requirement (runs in the background)
+      countGiveawayMessage(message, client).catch(() => {});
 
       const countingProcessed = await handleCountingGame(message, client);
       if (countingProcessed) {

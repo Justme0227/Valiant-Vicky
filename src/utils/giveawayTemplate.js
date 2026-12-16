@@ -30,6 +30,7 @@ export const DEFAULT_TEMPLATE = {
     requirementLines: [],
     requiredRoleIds: [],
     minDays: 0,
+    minMessages: 0,
     animationSeconds: 60,
     claimLabel: 'Claim Prize',
     claimMessage: 'Open a ticket in the tickets channel and tell staff you won this giveaway.',
@@ -127,6 +128,7 @@ export function requirementText(giveaway) {
     const req = giveaway.requirements ?? {};
     if (req.roleIds?.length) lines.push(`Must have ${req.roleIds.length > 1 ? 'one of these roles' : 'the role'}: ${req.roleIds.map((id) => `<@&${id}>`).join(' ')}`);
     if (req.minDays > 0) lines.push(`Must be in the server for at least ${req.minDays} day${req.minDays === 1 ? '' : 's'}`);
+    if (req.minMessages > 0) lines.push(`Send at least ${req.minMessages} message${req.minMessages === 1 ? '' : 's'}${req.messageChannelId ? ` in <#${req.messageChannelId}>` : ''} while the giveaway is running`);
     return lines.map((l) => `• ${l}`).join('\n');
 }
 

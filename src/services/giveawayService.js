@@ -191,6 +191,10 @@ export function createGiveawayButtons(ended = false, giveaway = null) {
                     .setLabel('View Winners')
                     .setStyle(ButtonStyle.Primary),
                 new ButtonBuilder()
+                    .setCustomId('giveaway_entrants')
+                    .setLabel('Entrants')
+                    .setStyle(ButtonStyle.Secondary),
+                new ButtonBuilder()
                     .setCustomId('giveaway_reroll')
                     .setLabel('Reroll')
                     .setStyle(ButtonStyle.Secondary),
@@ -201,6 +205,10 @@ export function createGiveawayButtons(ended = false, giveaway = null) {
                     .setCustomId('giveaway_join')
                     .setLabel(look ? (look.buttonLabel || 'Enter').slice(0, 80) : '🎉 Join')
                     .setStyle(ButtonStyle.Primary),
+                new ButtonBuilder()
+                    .setCustomId('giveaway_entrants')
+                    .setLabel('Entrants')
+                    .setStyle(ButtonStyle.Secondary),
                 new ButtonBuilder()
                     .setCustomId('giveaway_end')
                     .setLabel(look ? 'End' : '🛑 End')
@@ -526,6 +534,7 @@ export async function concludeGiveaway(client, giveaway, endedBy = 'auto', { row
         await saveGiveaway(client, giveaway.guildId, updated);
     }
     logger.info(`Ending giveaway ${giveaway.messageId}: ${winners.length} winner(s) from ${participants.length} entries`);
+    import('../utils/giveawayMessages.js').then((m) => m.clearMessageCounts(client, giveaway.guildId, giveaway.messageId)).catch(() => {});
 
     runEndSequence(client, updated).catch((error) => logger.error('Giveaway sequence error:', error));
     return { giveaway: updated, winners, participantCount: participants.length };

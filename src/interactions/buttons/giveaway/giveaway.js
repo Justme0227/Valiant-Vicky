@@ -4,6 +4,7 @@ import {
   giveawayRerollHandler,
   giveawayViewHandler,
   giveawayClaimHandler,
+  giveawayEntrantsHandler,
 } from '../../../handlers/giveawayButtons.js';
 
 function fromCustomId(handler) {
@@ -19,4 +20,5 @@ export default [
   fromCustomId(giveawayRerollHandler),
   fromCustomId(giveawayViewHandler),
   fromCustomId(giveawayClaimHandler),
+  fromCustomId(giveawayEntrantsHandler),
 ];

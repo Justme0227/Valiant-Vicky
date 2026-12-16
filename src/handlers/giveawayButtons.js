@@ -18,6 +18,7 @@ import {
     updateGiveaway
 } from '../services/giveawayService.js';
 import { getTemplate } from '../utils/giveawayTemplate.js';
+import { getMessageCount } from '../utils/giveawayMessages.js';
 import { RichEmbed } from '../utils/richEmbed.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 
@@ -74,6 +75,16 @@ export const giveawayJoinHandler = {
                         type: ErrorTypes.PERMISSION,
                         message: `You need to be in the server for at least ${req.minDays} day${req.minDays === 1 ? '' : 's'} to enter.`,
                     });
+                }
+
+                if (req.minMessages > 0) {
+                    const have = await getMessageCount(client, interaction.guildId, giveaway.messageId, userId);
+                    if (have < req.minMessages) {
+                        return replyUserError(interaction, {
+                            type: ErrorTypes.PERMISSION,
+                            message: `You need to send ${req.minMessages} message${req.minMessages === 1 ? '' : 's'}${req.messageChannelId ? ` in <#${req.messageChannelId}>` : ' in the server'} while this giveaway runs before you can enter. You have ${have}/${req.minMessages}.`,
+                        });
+                    }
                 }
 
                 participants.push(userId);
@@ -412,6 +423,61 @@ export const giveawayClaimHandler = {
         } catch (error) {
             logger.error('Error in giveaway claim handler:', error);
             await handleInteractionError(interaction, error, { type: 'button', customId: 'giveaway_claim', handler: 'giveaway' });
+        }
+    }
+};
+
+
+const ENTRANTS_PER_PAGE = 40;
+
+export const giveawayEntrantsHandler = {
+    customId: 'giveaway_entrants',
+    async execute(interaction, client) {
+        try {
+            if (!interaction.inGuild()) return;
+            const list = await getGuildGiveaways(client, interaction.guildId);
+            const giveaway = list.find((g) => g.messageId === interaction.message.id);
+            if (!giveaway) {
+                return replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'This giveaway could not be found.' });
+            }
+
+            const entrants = giveaway.participants ?? [];
+            const winners = new Set(giveaway.ended ? (giveaway.winnerIds ?? []) : []);
+            const pages = Math.max(1, Math.ceil(entrants.length / ENTRANTS_PER_PAGE));
+            const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+            let page = 0;
+
+            const render = () => {
+                const slice = entrants.slice(page * ENTRANTS_PER_PAGE, (page + 1) * ENTRANTS_PER_PAGE);
+                const lines = slice.map((id, i) => `${page * ENTRANTS_PER_PAGE + i + 1}. <@${id}>${winners.has(id) ? ' (winner)' : ''}`);
+                const embed = new RichEmbed()
+                    .setColor(0xf1c40f)
+                    .setTitle(`Entrants (${entrants.length})`)
+                    .setDescription(lines.length ? lines.join('\n') : 'Nobody has entered yet.')
+                    .setFooter({ text: `${giveaway.prize} • page ${page + 1} of ${pages}` });
+                const payload = { embeds: [embed], allowedMentions: { parse: [] } };
+                payload.components = pages > 1 ? [new ActionRowBuilder().addComponents(
+                    new ButtonBuilder().setCustomId(`gwe-${sid}-prev`).setLabel('Previous').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+                    new ButtonBuilder().setCustomId(`gwe-${sid}-next`).setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled(page >= pages - 1),
+                )] : [];
+                return payload;
+            };
+
+            const response = await interaction.reply({ ...render(), flags: MessageFlags.Ephemeral, withResponse: true });
+            if (pages <= 1) return;
+            const message = response?.resource?.message ?? (await interaction.fetchReply());
+            const collector = message.createMessageComponentCollector({
+                filter: (i) => i.user.id === interaction.user.id && i.customId.startsWith(`gwe-${sid}-`),
+                idle: 120_000,
+            });
+            collector.on('collect', async (i) => {
+                page = Math.min(pages - 1, Math.max(0, page + (i.customId.endsWith('-next') ? 1 : -1)));
+                await i.update(render()).catch(() => {});
+            });
+            collector.on('end', () => { interaction.editReply({ components: [] }).catch(() => {}); });
+        } catch (error) {
+            logger.error('Error in giveaway entrants handler:', error);
+            await handleInteractionError(interaction, error, { type: 'button', customId: 'giveaway_entrants', handler: 'giveaway' });
         }
     }
 };
