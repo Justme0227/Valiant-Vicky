@@ -239,6 +239,8 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       msg = 'The ticket category or staff role set in /ticketconfig no longer exists. Please set them again.';
     } else if (error?.code === 30013 || error?.code === 30005) {
       msg = 'This server has hit Discord\'s channel limit.';
+    } else {
+      msg += ` (Reason: ${String(error?.message || 'unknown').slice(0, 150)})`;
     }
     console.error('[ticket] createTicket failed:', error?.code, error?.message);
     rethrowTicketError(error, 'createTicket', msg, { guildId: guild?.id, userId: member?.id });
