@@ -187,7 +187,7 @@ export default {
         const row = createGiveawayButtons(false, initialGiveawayData);
 
         const giveawayMessage = await targetChannel.send({
-            content: "**NEW GIVEAWAY**",
+            content: "🎉 **NEW GIVEAWAY** 🎉",
             embeds: [embed],
             components: [row],
             files,

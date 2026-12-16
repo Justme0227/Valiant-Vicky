@@ -185,34 +185,45 @@ export function createGiveawayButtons(ended = false, giveaway = null) {
                 new ButtonBuilder()
                     .setCustomId('giveaway_claim')
                     .setLabel((look?.claimLabel || 'Claim Prize').slice(0, 80))
+                    .setEmoji('🏆')
                     .setStyle(ButtonStyle.Success),
                 new ButtonBuilder()
                     .setCustomId('giveaway_view')
                     .setLabel('View Winners')
+                    .setEmoji('👑')
                     .setStyle(ButtonStyle.Primary),
                 new ButtonBuilder()
                     .setCustomId('giveaway_entrants')
                     .setLabel('Entrants')
+                    .setEmoji('👥')
                     .setStyle(ButtonStyle.Secondary),
                 new ButtonBuilder()
                     .setCustomId('giveaway_reroll')
                     .setLabel('Reroll')
+                    .setEmoji('🔄')
                     .setStyle(ButtonStyle.Secondary),
             );
         } else {
             row.addComponents(
-                new ButtonBuilder()
-                    .setCustomId('giveaway_join')
-                    .setLabel(look ? (look.buttonLabel || 'Enter').slice(0, 80) : '🎉 Join')
-                    .setStyle(ButtonStyle.Primary),
+                (() => {
+                    const join = new ButtonBuilder()
+                        .setCustomId('giveaway_join')
+                        .setLabel(look ? (look.buttonLabel || 'Enter').slice(0, 80) : '🎉 Join')
+                        .setStyle(ButtonStyle.Primary);
+                    return look ? join.setEmoji('🎉') : join;
+                })(),
                 new ButtonBuilder()
                     .setCustomId('giveaway_entrants')
                     .setLabel('Entrants')
+                    .setEmoji('👥')
                     .setStyle(ButtonStyle.Secondary),
-                new ButtonBuilder()
-                    .setCustomId('giveaway_end')
-                    .setLabel(look ? 'End' : '🛑 End')
-                    .setStyle(ButtonStyle.Danger),
+                (() => {
+                    const end = new ButtonBuilder()
+                        .setCustomId('giveaway_end')
+                        .setLabel(look ? 'End' : '🛑 End')
+                        .setStyle(ButtonStyle.Danger);
+                    return look ? end.setEmoji('🛑') : end;
+                })(),
             );
         }
 
@@ -343,7 +354,7 @@ export async function endGiveaway(client, giveaway, guildId, endedBy) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const runningSequences = new Set(); // message ids whose end sequence is in progress
-const ENDED_CONTENT = '**GIVEAWAY ENDED**';
+const ENDED_CONTENT = '🎊 **GIVEAWAY ENDED** 🎊';
 
 async function giveawayStore() {
     const { saveGiveaway, getGuildGiveaways } = await import('../utils/giveaways.js');
@@ -408,7 +419,7 @@ async function spin(client, giveaway, message, guild) {
         lastId = pick.id;
 
         const embed = renderGiveawayEmbed(giveaway, 'drawing', [], {
-            description: `Drawing the winner${(giveaway.winnerCount ?? 1) > 1 ? 's' : ''}...\n\n## ${escapeMarkdown(pick.name).slice(0, 60)}`,
+            description: `🎰 Drawing the winner${(giveaway.winnerCount ?? 1) > 1 ? 's' : ''}...\n\n## ${escapeMarkdown(pick.name).slice(0, 60)}`,
             thumbnail: pick.avatar,
         });
         try {
@@ -451,7 +462,7 @@ async function finalize(client, giveaway) {
         const mentions = winners.map((id) => `<@${id}>`).join(', ');
         const where = template.ticketChannelId ? ` or go to <#${template.ticketChannelId}>` : '';
         const announce = await channel.send({
-            content: `Congratulations ${mentions}! You won **${giveaway.prize || 'the giveaway'}**.\nPress **${updated.look?.claimLabel || 'Claim Prize'}** on the giveaway${where} to get your prize.`,
+            content: `🎉 Congratulations ${mentions}! You won **${giveaway.prize || 'the giveaway'}** 🏆\n🎁 Press **${updated.look?.claimLabel || 'Claim Prize'}** on the giveaway${where} to get your prize.`,
             allowedMentions: { users: winners },
         }).catch(() => null);
         if (announce) await updateGiveaway(client, giveaway.guildId, giveaway.messageId, (g) => { g.winnerPingMessageId = announce.id; });
@@ -475,7 +486,7 @@ async function finalize(client, giveaway) {
             logger.debug('Error logging giveaway winner:', error);
         }
     } else {
-        await channel.send({ content: `The giveaway for **${giveaway.prize}** has ended with no valid entries.` }).catch(() => {});
+        await channel.send({ content: `😢 The giveaway for **${giveaway.prize}** has ended with no valid entries.` }).catch(() => {});
     }
     logger.info(`Finished giveaway ${giveaway.messageId} in guild ${guild?.id}`);
 }

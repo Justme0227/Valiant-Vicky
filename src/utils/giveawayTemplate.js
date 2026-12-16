@@ -164,9 +164,9 @@ export function renderGiveawayEmbed(giveaway, status, winners = [], opts = {}) {
     if (opts.description) description = opts.description;
     else if (ended) {
         description = winners.length
-            ? `**Winner${winners.length > 1 ? 's' : ''}:** ${winners.map((id) => `<@${id}>`).join(', ')}\n\nIf you won, press **${look.claimLabel ?? 'Claim Prize'}** below.`
-            : 'The giveaway ended with no valid entries.';
-        if (status === 'reroll') description = `Rerolled.\n${description}`;
+            ? `🎉 **Winner${winners.length > 1 ? 's' : ''}:** ${winners.map((id) => `<@${id}>`).join(', ')}\n\n🏆 If you won, press **${look.claimLabel ?? 'Claim Prize'}** below.`
+            : '😢 The giveaway ended with no valid entries.';
+        if (status === 'reroll') description = `🔄 Rerolled!\n${description}`;
     } else description = expand(rawDescription, giveaway);
     embed.setDescription(description.slice(0, 4000));
 
@@ -177,20 +177,20 @@ export function renderGiveawayEmbed(giveaway, status, winners = [], opts = {}) {
         const value = expand(f.value, giveaway, winners).slice(0, 1024);
         if (name && value) embed.addFields({ name, value, inline: Boolean(f.inline) });
     }
-    if (reqs && !/\{requirements\}/.test(rawDescription) && !opts.description) embed.addFields({ name: 'Requirements', value: reqs.slice(0, 1024) });
+    if (reqs && !/\{requirements\}/.test(rawDescription) && !opts.description) embed.addFields({ name: '📋 Requirements', value: reqs.slice(0, 1024) });
 
     const entries = String(giveaway.participants?.length ?? 0);
     embed.addFields(
-        { name: 'Hosted by', value: `<@${giveaway.hostId}>`, inline: true },
-        { name: 'Winners', value: String(giveaway.winnerCount ?? 1), inline: true },
-        { name: 'Entries', value: entries, inline: true },
+        { name: '👤 Hosted by', value: `<@${giveaway.hostId}>`, inline: true },
+        { name: '🏆 Winners', value: String(giveaway.winnerCount ?? 1), inline: true },
+        { name: '👥 Entries', value: entries, inline: true },
     );
     if (status === 'active') {
         const endsAt = giveaway.endsAt || giveaway.endTime;
-        embed.addFields({ name: 'Ends', value: `<t:${Math.floor(endsAt / 1000)}:R>`, inline: false });
+        embed.addFields({ name: '⏰ Ends', value: `<t:${Math.floor(endsAt / 1000)}:R>`, inline: false });
     }
     const claims = Object.keys(giveaway.claims ?? {}).filter((id) => (giveaway.winnerIds ?? []).includes(id));
-    if (ended && claims.length) embed.addFields({ name: 'Claimed by', value: claims.map((id) => `<@${id}>`).join(', ').slice(0, 1024) });
+    if (ended && claims.length) embed.addFields({ name: '✅ Claimed by', value: claims.map((id) => `<@${id}>`).join(', ').slice(0, 1024) });
 
     const avatar = opts.thumbnail ?? (ended && giveaway.winnerAvatar && !giveaway.rerolledAt ? giveaway.winnerAvatar : null);
     if (avatar) embed.setThumbnail(avatar);

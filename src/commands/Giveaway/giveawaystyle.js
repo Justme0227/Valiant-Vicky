@@ -187,7 +187,7 @@ const MODALS = {
             description: 'One per line. Blank = none', placeholder: 'Follow the rules\nBe active in chat',
         }),
         textLabel('days', 'Days in the server needed (0 = none)', { value: String(t.minDays || 0), max: 3 }),
-        textLabel('messages', 'Messages to send during the giveaway (0 = none)', { value: String(t.minMessages || 0), max: 4, description: 'Counted by the bot from when the giveaway starts' }),
+        textLabel('messages', 'Messages to send during giveaway (0 = none)', { value: String(t.minMessages || 0), max: 4, description: 'Counted by the bot from when the giveaway starts' }),
     ),
     anim: (t) => new ModalBuilder().setTitle('Winner draw and claim').addLabelComponents(
         textLabel('seconds', 'Animation length in seconds (5 to 600)', { value: String(t.animationSeconds), max: 3 }),

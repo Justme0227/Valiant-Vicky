@@ -388,12 +388,12 @@ export const giveawayClaimHandler = {
             const where = template.ticketChannelId ? `<#${template.ticketChannelId}>` : null;
             const embed = new RichEmbed()
                 .setColor(0xf1c40f)
-                .setTitle('You won! Claim your prize')
+                .setTitle('🏆 You won! Claim your prize')
                 .setDescription([
-                    `Prize: **${giveaway.prize}**`,
+                    `🎁 Prize: **${giveaway.prize}**`,
                     '',
                     where ? template.claimMessage.replace(/\{tickets\}/g, where) : 'Contact the host to claim your prize.',
-                    where ? `\nTickets channel: ${where}` : `\nHost: <@${giveaway.hostId}>`,
+                    where ? `\n🎫 Tickets channel: ${where}` : `\nHost: <@${giveaway.hostId}>`,
                 ].join('\n').slice(0, 4000));
 
             const payload = { embeds: [embed], flags: MessageFlags.Ephemeral };
@@ -401,7 +401,7 @@ export const giveawayClaimHandler = {
                 payload.components = [new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
                         .setStyle(ButtonStyle.Link)
-                        .setLabel('Go to the tickets channel')
+                        .setLabel('Go to the tickets channel').setEmoji('🎫')
                         .setURL(`https://discord.com/channels/${interaction.guildId}/${template.ticketChannelId}`),
                 )];
             }
@@ -449,10 +449,10 @@ export const giveawayEntrantsHandler = {
 
             const render = () => {
                 const slice = entrants.slice(page * ENTRANTS_PER_PAGE, (page + 1) * ENTRANTS_PER_PAGE);
-                const lines = slice.map((id, i) => `${page * ENTRANTS_PER_PAGE + i + 1}. <@${id}>${winners.has(id) ? ' (winner)' : ''}`);
+                const lines = slice.map((id, i) => `${page * ENTRANTS_PER_PAGE + i + 1}. <@${id}>${winners.has(id) ? ' 🏆' : ''}`);
                 const embed = new RichEmbed()
                     .setColor(0xf1c40f)
-                    .setTitle(`Entrants (${entrants.length})`)
+                    .setTitle(`👥 Entrants (${entrants.length})`)
                     .setDescription(lines.length ? lines.join('\n') : 'Nobody has entered yet.')
                     .setFooter({ text: `${giveaway.prize} • page ${page + 1} of ${pages}` });
                 const payload = { embeds: [embed], allowedMentions: { parse: [] } };
