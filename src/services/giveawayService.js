@@ -1,12 +1,14 @@
 // giveawayService.js
 
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
 import { getColor, botConfig } from '../config/bot.js';
 import { getEndedGiveaways, markGiveawayEnded } from '../utils/database.js';
 import { checkRateLimit, getRateLimitStatus } from '../utils/rateLimiter.js';
 import { logEvent, EVENT_TYPES } from './loggingService.js';
+import { Mutex } from '../utils/mutex.js';
+import { getTemplate, renderGiveawayEmbed } from '../utils/giveawayTemplate.js';
 
 const GIVEAWAY_CONFIG = botConfig.giveaways || {};
 const GIVEAWAY_INTERACTION_COOLDOWN = 1000;
@@ -134,6 +136,7 @@ export function validateWinnerCount(winnerCount) {
 
 export function createGiveawayEmbed(giveaway, status, winners = []) {
     try {
+        if (giveaway.look) return renderGiveawayEmbed(giveaway, status, winners);
         const statusEmoji = status === 'ended' ? '🎉' : status === 'reroll' ? '🔄' : '🎉';
         const isEnded = status === 'ended' || status === 'reroll';
         const color = isEnded ? getColor('giveaway.ended') : getColor('giveaway.active');
@@ -172,35 +175,36 @@ export function createGiveawayEmbed(giveaway, status, winners = []) {
     }
 }
 
-export function createGiveawayButtons(ended = false) {
+export function createGiveawayButtons(ended = false, giveaway = null) {
     try {
         const row = new ActionRowBuilder();
+        const look = giveaway?.look ?? null;
 
         if (ended) {
             row.addComponents(
                 new ButtonBuilder()
-                    .setCustomId('giveaway_reroll')
-                    .setLabel('🎲 Reroll')
-                    .setStyle(ButtonStyle.Secondary)
-                    .setDisabled(false),
+                    .setCustomId('giveaway_claim')
+                    .setLabel((look?.claimLabel || 'Claim Prize').slice(0, 80))
+                    .setStyle(ButtonStyle.Success),
                 new ButtonBuilder()
                     .setCustomId('giveaway_view')
-                    .setLabel('👁️ View Winners')
-                    .setStyle(ButtonStyle.Primary)
-                    .setDisabled(false)
+                    .setLabel('View Winners')
+                    .setStyle(ButtonStyle.Primary),
+                new ButtonBuilder()
+                    .setCustomId('giveaway_reroll')
+                    .setLabel('Reroll')
+                    .setStyle(ButtonStyle.Secondary),
             );
         } else {
             row.addComponents(
                 new ButtonBuilder()
                     .setCustomId('giveaway_join')
-                    .setLabel('🎉 Join')
-                    .setStyle(ButtonStyle.Primary)
-                    .setDisabled(false),
+                    .setLabel(look ? (look.buttonLabel || 'Enter').slice(0, 80) : '🎉 Join')
+                    .setStyle(ButtonStyle.Primary),
                 new ButtonBuilder()
                     .setCustomId('giveaway_end')
-                    .setLabel('🛑 End')
-                    .setStyle(ButtonStyle.Danger)
-                    .setDisabled(false)
+                    .setLabel(look ? 'End' : '🛑 End')
+                    .setStyle(ButtonStyle.Danger),
             );
         }
 
@@ -324,114 +328,248 @@ export async function endGiveaway(client, giveaway, guildId, endedBy) {
     }
 }
 
-export async function checkGiveaways(client) {
-  try {
-    if (!client.db) {
-      logger.warn('Database not available for giveaway check');
-      return;
+
+// ---------------------------------------------------------------------------
+// Ending a giveaway: pick winners, spin through the entrants' profiles, reveal the winners
+// ---------------------------------------------------------------------------
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const runningSequences = new Set(); // message ids whose end sequence is in progress
+const ENDED_CONTENT = '**GIVEAWAY ENDED**';
+
+async function giveawayStore() {
+    const { saveGiveaway, getGuildGiveaways } = await import('../utils/giveaways.js');
+    return { saveGiveaway, getGuildGiveaways };
+}
+
+/** Reads the giveaway fresh, lets `change` edit it, and saves it (so nothing a user did in between is lost). */
+export async function updateGiveaway(client, guildId, messageId, change) {
+    return Mutex.runExclusive(`giveaway:${messageId}`, async () => {
+        const { saveGiveaway, getGuildGiveaways } = await giveawayStore();
+        const list = await getGuildGiveaways(client, guildId);
+        const giveaway = list.find((g) => g.messageId === messageId);
+        if (!giveaway) return null;
+        const result = await change(giveaway);
+        if (result === false) return giveaway;
+        await saveGiveaway(client, guildId, giveaway);
+        return giveaway;
+    });
+}
+
+async function loadProfiles(client, guild, ids) {
+    const found = new Map();
+    try {
+        const members = await guild.members.fetch({ user: ids });
+        for (const m of members.values()) found.set(m.id, { id: m.id, name: m.displayName, avatar: m.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true }) });
+    } catch (error) {
+        logger.debug(`Giveaway: bulk member fetch failed: ${error.message}`);
     }
-
-    const endedGiveaways = await getEndedGiveaways(client);
-    
-    if (endedGiveaways.length === 0) {
-      return;
+    for (const id of ids) {
+        if (found.has(id)) continue;
+        const user = await client.users.fetch(id).catch(() => null);
+        if (user) found.set(id, { id, name: user.globalName ?? user.username, avatar: user.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true }) });
     }
+    return ids.map((id) => found.get(id)).filter(Boolean);
+}
 
-    logger.info(`Processing ${endedGiveaways.length} ended giveaways`);
+async function fetchGiveawayMessage(client, giveaway) {
+    const guild = client.guilds.cache.get(giveaway.guildId);
+    const channel = guild ? await guild.channels.fetch(giveaway.channelId).catch(() => null) : null;
+    const message = channel ? await channel.messages.fetch(giveaway.messageId).catch(() => null) : null;
+    return { guild, channel, message };
+}
 
-    for (const giveawayRecord of endedGiveaways) {
-      try {
-        const { id: giveawayId, guild_id: guildId, message_id: messageId, data: giveawayData } = giveawayRecord;
-        const giveaway = typeof giveawayData === 'string' ? JSON.parse(giveawayData) : giveawayData;
+/** The animation: profile pictures and names flick past until the time is up. */
+async function spin(client, giveaway, message, guild) {
+    const template = await getTemplate(client, giveaway.guildId);
+    const seconds = Math.min(600, Math.max(5, Number(template.animationSeconds) || 60));
+    const winners = giveaway.winnerIds ?? [];
 
-        const guild = client.guilds.cache.get(guildId);
-        if (!guild) {
-          logger.debug(`Guild ${guildId} not found, skipping giveaway ${messageId}`);
-          continue;
-        }
+    const entrants = [...new Set(giveaway.participants ?? [])];
+    const sample = [...new Set([...winners, ...entrants.sort(() => Math.random() - 0.5).slice(0, 40)])];
+    const profiles = await loadProfiles(client, guild, sample);
+    if (!profiles.length) return true;
 
-        const channel = await guild.channels.fetch(giveaway.channelId).catch(() => null);
-        if (!channel) {
-          logger.debug(`Channel ${giveaway.channelId} not found for giveaway ${messageId}`);
-          continue;
-        }
+    const total = seconds * 1000;
+    const start = Date.now();
+    let lastId = null;
+    while (Date.now() - start < total) {
+        const elapsed = Date.now() - start;
+        let pick;
+        do { pick = profiles[Math.floor(Math.random() * profiles.length)]; } while (profiles.length > 1 && pick.id === lastId);
+        lastId = pick.id;
 
-        const message = await channel.messages.fetch(messageId).catch(() => null);
-        if (!message) {
-          logger.debug(`Message ${messageId} not found for giveaway in channel ${giveaway.channelId}`);
-          continue;
-        }
-
-        const participants = giveaway.participants || [];
-        const winners = selectWinners(participants, giveaway.winnerCount || 1);
-
-        const winnerMentions = winners.length > 0
-          ? winners.map(id => `<@${id}>`).join(', ')
-          : 'No valid entries!';
-
-        const endedEmbed = createGiveawayEmbed(giveaway, 'ended', winners);
-
-        await message.edit({
-          embeds: [endedEmbed],
-          components: [createGiveawayButtons(true)]
+        const embed = renderGiveawayEmbed(giveaway, 'drawing', [], {
+            description: `Drawing the winner${(giveaway.winnerCount ?? 1) > 1 ? 's' : ''}...\n\n## ${escapeMarkdown(pick.name).slice(0, 60)}`,
+            thumbnail: pick.avatar,
         });
-
-        giveaway.ended = true;
-        giveaway.isEnded = true;
-        giveaway.winnerIds = winners;
-        giveaway.endedAt = new Date().toISOString();
-
-        const markedSuccess = await markGiveawayEnded(client, giveawayId, giveaway);
-        if (!markedSuccess) {
-          logger.warn(`Failed to mark giveaway ${messageId} as ended in database`);
+        try {
+            await message.edit({ content: ENDED_CONTENT, embeds: [embed], components: [] });
+        } catch (error) {
+            if (error?.code === 10008) return false; // the giveaway message was deleted
+            logger.debug(`Giveaway animation frame failed: ${error.message}`);
         }
-
-        if (winners.length > 0) {
-          const winnerAnnouncement = `🎉 Congratulations ${winnerMentions}! You won the **${giveaway.prize || 'giveaway'}**! Please contact <@${giveaway.hostId}> to claim your prize.`;
-          const winnerPingMsg = await channel.send({ content: winnerAnnouncement });
-          giveaway.winnerPingMessageId = winnerPingMsg.id;
-          await markGiveawayEnded(client, giveawayId, giveaway);
-
-          try {
-            await logEvent({
-              client,
-              guildId,
-              eventType: EVENT_TYPES.GIVEAWAY_WINNER,
-              data: {
-                description: `Giveaway ended with ${winners.length} winner(s)`,
-                channelId: channel.id,
-                fields: [
-                  {
-                    name: '🎁 Prize',
-                    value: giveaway.prize || 'Mystery Prize!',
-                    inline: true
-                  },
-                  {
-                    name: '🏆 Winners',
-                    value: winners.map(id => `<@${id}>`).join(', '),
-                    inline: false
-                  },
-                  {
-                    name: '👥 Entries',
-                    value: participants.length.toString(),
-                    inline: true
-                  }
-                ]
-              }
-            });
-          } catch (error) {
-            logger.debug('Error logging giveaway winner:', error);
-          }
-        } else {
-          await channel.send({ content: `The giveaway for **${giveaway.prize}** has ended with no valid entries.` });
-        }
-
-        logger.info(`Ended giveaway ${messageId} in guild ${guildId}`);
-      } catch (error) {
-        logger.error(`Error processing giveaway:`, error);
-      }
+        // Starts quick, slows down for the last 30%
+        const slow = Math.max(0, (elapsed / total - 0.7) / 0.3);
+        await sleep(1500 + slow * 1500);
     }
-  } catch (error) {
-    logger.error('Error checking giveaways:', error);
-  }
+    return true;
+}
+
+/** Shows the winners, adds the Claim button and announces them in the channel. */
+async function finalize(client, giveaway) {
+    const { guild, channel, message } = await fetchGiveawayMessage(client, giveaway);
+    const winners = giveaway.winnerIds ?? [];
+
+    const first = winners[0] ? await client.users.fetch(winners[0]).catch(() => null) : null;
+    const winnerAvatar = first?.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true }) ?? null;
+
+    const updated = (await updateGiveaway(client, giveaway.guildId, giveaway.messageId, (g) => {
+        g.animating = false;
+        g.winnerAvatar = winnerAvatar;
+    })) ?? giveaway;
+
+    if (message) {
+        await message.edit({
+            content: ENDED_CONTENT,
+            embeds: [createGiveawayEmbed(updated, 'ended', winners)],
+            components: [createGiveawayButtons(true, updated)],
+        }).catch((error) => logger.warn(`Giveaway final edit failed: ${error.message}`));
+    }
+    if (!channel) return;
+
+    if (winners.length > 0) {
+        const template = await getTemplate(client, giveaway.guildId);
+        const mentions = winners.map((id) => `<@${id}>`).join(', ');
+        const where = template.ticketChannelId ? ` or go to <#${template.ticketChannelId}>` : '';
+        const announce = await channel.send({
+            content: `Congratulations ${mentions}! You won **${giveaway.prize || 'the giveaway'}**.\nPress **${updated.look?.claimLabel || 'Claim Prize'}** on the giveaway${where} to get your prize.`,
+            allowedMentions: { users: winners },
+        }).catch(() => null);
+        if (announce) await updateGiveaway(client, giveaway.guildId, giveaway.messageId, (g) => { g.winnerPingMessageId = announce.id; });
+
+        try {
+            await logEvent({
+                client,
+                guildId: giveaway.guildId,
+                eventType: EVENT_TYPES.GIVEAWAY_WINNER,
+                data: {
+                    description: `Giveaway ended with ${winners.length} winner(s)`,
+                    channelId: channel.id,
+                    fields: [
+                        { name: 'Prize', value: giveaway.prize || 'Mystery Prize!', inline: true },
+                        { name: 'Winners', value: mentions, inline: false },
+                        { name: 'Entries', value: String(giveaway.participants?.length ?? 0), inline: true },
+                    ],
+                },
+            });
+        } catch (error) {
+            logger.debug('Error logging giveaway winner:', error);
+        }
+    } else {
+        await channel.send({ content: `The giveaway for **${giveaway.prize}** has ended with no valid entries.` }).catch(() => {});
+    }
+    logger.info(`Finished giveaway ${giveaway.messageId} in guild ${guild?.id}`);
+}
+
+async function runEndSequence(client, giveaway, { animate = true } = {}) {
+    if (runningSequences.has(giveaway.messageId)) return;
+    runningSequences.add(giveaway.messageId);
+    try {
+        const { guild, message } = await fetchGiveawayMessage(client, giveaway);
+        if (animate && message && guild && (giveaway.winnerIds ?? []).length > 0) {
+            const alive = await spin(client, giveaway, message, guild);
+            if (!alive) {
+                await updateGiveaway(client, giveaway.guildId, giveaway.messageId, (g) => { g.animating = false; });
+                return;
+            }
+        }
+        await finalize(client, giveaway);
+    } catch (error) {
+        logger.error(`Giveaway end sequence failed for ${giveaway.messageId}:`, error);
+        await updateGiveaway(client, giveaway.guildId, giveaway.messageId, (g) => { g.animating = false; }).catch(() => {});
+    } finally {
+        runningSequences.delete(giveaway.messageId);
+    }
+}
+
+/**
+ * Ends a giveaway: picks the winners, saves it as ended, then plays the animation in the background.
+ * Returns straight away with the winners (the animation keeps running by itself).
+ */
+export async function concludeGiveaway(client, giveaway, endedBy = 'auto', { rowId = null } = {}) {
+    if (!giveaway) {
+        throw new TitanBotError('Giveaway object is null or undefined', ErrorTypes.VALIDATION, 'Cannot end a non-existent giveaway.', { giveaway });
+    }
+    if (giveaway.ended === true || giveaway.isEnded === true) {
+        throw new TitanBotError(`Giveaway ${giveaway.messageId} is already ended`, ErrorTypes.VALIDATION, 'This giveaway has already ended.', { giveawayId: giveaway.messageId, status: 'already_ended' });
+    }
+
+    const participants = giveaway.participants || [];
+    const winners = selectWinners(participants, giveaway.winnerCount || 1);
+    const updated = {
+        ...giveaway,
+        ended: true,
+        isEnded: true,
+        winnerIds: winners,
+        endedAt: new Date().toISOString(),
+        endedBy,
+        participantCount: participants.length,
+        animating: winners.length > 0,
+        claims: {},
+    };
+
+    if (rowId) {
+        await markGiveawayEnded(client, rowId, updated);
+    } else {
+        const { saveGiveaway } = await giveawayStore();
+        await saveGiveaway(client, giveaway.guildId, updated);
+    }
+    logger.info(`Ending giveaway ${giveaway.messageId}: ${winners.length} winner(s) from ${participants.length} entries`);
+
+    runEndSequence(client, updated).catch((error) => logger.error('Giveaway sequence error:', error));
+    return { giveaway: updated, winners, participantCount: participants.length };
+}
+
+/** After a restart: any giveaway that was mid-animation is finished right away. */
+export async function recoverGiveawayAnimations(client) {
+    const { getGuildGiveaways } = await giveawayStore();
+    let recovered = 0;
+    for (const guild of client.guilds.cache.values()) {
+        const list = await getGuildGiveaways(client, guild.id).catch(() => []);
+        for (const giveaway of list) {
+            if (giveaway?.animating && !runningSequences.has(giveaway.messageId)) {
+                recovered += 1;
+                runEndSequence(client, giveaway, { animate: false }).catch(() => {});
+            }
+        }
+    }
+    return recovered;
+}
+
+export async function checkGiveaways(client) {
+    try {
+        if (!client.db) {
+            logger.warn('Database not available for giveaway check');
+            return;
+        }
+
+        const endedGiveaways = await getEndedGiveaways(client);
+        if (endedGiveaways.length === 0) return;
+        logger.info(`Processing ${endedGiveaways.length} ended giveaways`);
+
+        for (const record of endedGiveaways) {
+            try {
+                const { id: rowId, message_id: messageId, data } = record;
+                const giveaway = typeof data === 'string' ? JSON.parse(data) : data;
+                if (!giveaway || runningSequences.has(giveaway.messageId ?? messageId)) continue;
+                await concludeGiveaway(client, giveaway, 'auto', { rowId });
+            } catch (error) {
+                if (error instanceof TitanBotError && error.context?.status === 'already_ended') continue;
+                logger.error('Error processing giveaway:', error);
+            }
+        }
+    } catch (error) {
+        logger.error('Error checking giveaways:', error);
+    }
 }

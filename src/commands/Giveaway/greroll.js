@@ -99,6 +99,7 @@ export default {
         const updatedGiveaway = {
             ...giveaway,
             winnerIds: newWinners,
+            claims: {},
             rerolledAt: new Date().toISOString(),
             rerolledBy: interaction.user.id
         };
@@ -216,7 +217,7 @@ export default {
         );
 
         const newEmbed = createGiveawayEmbed(updatedGiveaway, "reroll", newWinners);
-        const newRow = createGiveawayButtons(true);
+        const newRow = createGiveawayButtons(true, updatedGiveaway);
 
         await message.edit({
             content: "🔄 **GIVEAWAY REROLLED** 🔄",

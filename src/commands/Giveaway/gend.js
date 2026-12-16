@@ -4,7 +4,7 @@ import { logger } from '../../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getGuildGiveaways, saveGiveaway } from '../../utils/giveaways.js';
 import { 
-    endGiveaway as endGiveawayService,
+    concludeGiveaway,
     createGiveawayEmbed, 
     createGiveawayButtons 
 } from '../../services/giveawayService.js';
@@ -69,112 +69,11 @@ export default {
             );
         }
 
-        const endResult = await endGiveawayService(
-            interaction.client,
-            giveaway,
-            interaction.guildId,
-            interaction.user.id
-        );
-
+        // Picks the winners, saves the giveaway as ended and plays the winner animation on the message
+        const endResult = await concludeGiveaway(interaction.client, giveaway, interaction.user.id);
         const updatedGiveaway = endResult.giveaway;
         const winners = endResult.winners;
-
-        const channel = await interaction.client.channels.fetch(
-            updatedGiveaway.channelId,
-        ).catch(err => {
-            logger.warn(`Could not fetch channel ${updatedGiveaway.channelId}:`, err.message);
-            return null;
-        });
-
-        if (!channel || !channel.isTextBased()) {
-            throw new TitanBotError(
-                `Channel not found: ${updatedGiveaway.channelId}`,
-                ErrorTypes.VALIDATION,
-                "Could not find the channel where the giveaway was hosted. The giveaway state has been updated.",
-                { channelId: updatedGiveaway.channelId, messageId }
-            );
-        }
-
-        const message = await channel.messages
-            .fetch(messageId)
-            .catch(err => {
-                logger.warn(`Could not fetch message ${messageId}:`, err.message);
-                return null;
-            });
-
-        if (!message) {
-            throw new TitanBotError(
-                `Message not found: ${messageId}`,
-                ErrorTypes.VALIDATION,
-                "Could not find the giveaway message. The giveaway state has been updated.",
-                { messageId, channelId: updatedGiveaway.channelId }
-            );
-        }
-
-        await saveGiveaway(
-            interaction.client,
-            interaction.guildId,
-            updatedGiveaway,
-        );
-
-        const newEmbed = createGiveawayEmbed(updatedGiveaway, "ended", winners);
-        const newRow = createGiveawayButtons(true);
-
-        await message.edit({
-            content: "🎉 **GIVEAWAY ENDED** 🎉",
-            embeds: [newEmbed],
-            components: [newRow],
-        });
-
-        if (winners.length > 0) {
-            const winnerMentions = winners
-                .map((id) => `<@${id}>`)
-                .join(",");
-            const winnerPingMsg = await channel.send({
-                content: `🎉 CONGRATULATIONS ${winnerMentions}! You won the **${updatedGiveaway.prize}** giveaway! Please contact the host <@${updatedGiveaway.hostId}> to claim your prize.`,
-            });
-            updatedGiveaway.winnerPingMessageId = winnerPingMsg.id;
-            await saveGiveaway(interaction.client, interaction.guildId, updatedGiveaway);
-
-            logger.info(`Giveaway ended with ${winners.length} winner(s): ${messageId}`);
-
-            try {
-                await logEvent({
-                    client: interaction.client,
-                    guildId: interaction.guildId,
-                    eventType: EVENT_TYPES.GIVEAWAY_WINNER,
-                    data: {
-                        description: `Giveaway ended with ${winners.length} winner(s)`,
-                        channelId: channel.id,
-                        userId: interaction.user.id,
-                        fields: [
-                            {
-                                name: 'Prize',
-                                value: updatedGiveaway.prize || 'Mystery Prize!',
-                                inline: true
-                            },
-                            {
-                                name: 'Winners',
-                                value: winnerMentions,
-                                inline: false
-                            },
-                            {
-                                name: 'Entries',
-                                value: endResult.participantCount.toString(),
-                                inline: true
-                            }
-                        ]
-                    }
-                });
-            } catch (logError) {
-                logger.debug('Error logging giveaway winner event:', logError);
-            }
-        } else {
-            await channel.send({
-                content: `The giveaway for **${updatedGiveaway.prize}** has ended with no valid entries.`,
-            });
-            logger.info(`Giveaway ended with no winners: ${messageId}`);
-        }
+        const channel = `<#${updatedGiveaway.channelId}>`;
 
         logger.info(`Giveaway successfully ended by ${interaction.user.tag}: ${messageId}`);
 

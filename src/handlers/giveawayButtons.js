@@ -1,4 +1,4 @@
-import { MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { successEmbed } from '../utils/embeds.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes, handleInteractionError, replyUserError } from '../utils/errorHandler.js';
@@ -13,8 +13,12 @@ import {
     isUserRateLimited,
     recordUserInteraction,
     createGiveawayEmbed,
-    createGiveawayButtons
+    createGiveawayButtons,
+    concludeGiveaway,
+    updateGiveaway
 } from '../services/giveawayService.js';
+import { getTemplate } from '../utils/giveawayTemplate.js';
+import { RichEmbed } from '../utils/richEmbed.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 
 export const giveawayJoinHandler = {
@@ -56,6 +60,22 @@ export const giveawayJoinHandler = {
                     return replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'You have already entered this giveaway! 🎉' });
                 }
 
+                // Requirements the bot can check
+                const req = giveaway.requirements ?? {};
+                const member = interaction.member;
+                if (req.roleIds?.length && !member.roles.cache.some((r) => req.roleIds.includes(r.id))) {
+                    return replyUserError(interaction, {
+                        type: ErrorTypes.PERMISSION,
+                        message: `You need ${req.roleIds.length > 1 ? 'one of these roles' : 'this role'} to enter: ${req.roleIds.map((id) => `<@&${id}>`).join(' ')}`,
+                    });
+                }
+                if (req.minDays > 0 && member.joinedTimestamp && Date.now() - member.joinedTimestamp < req.minDays * 86_400_000) {
+                    return replyUserError(interaction, {
+                        type: ErrorTypes.PERMISSION,
+                        message: `You need to be in the server for at least ${req.minDays} day${req.minDays === 1 ? '' : 's'} to enter.`,
+                    });
+                }
+
                 participants.push(userId);
                 giveaway.participants = participants;
 
@@ -64,7 +84,7 @@ export const giveawayJoinHandler = {
                 logger.debug(`User ${interaction.user.tag} joined giveaway ${interaction.message.id}`);
 
                 const updatedEmbed = createGiveawayEmbed(giveaway, 'active');
-                const updatedRow = createGiveawayButtons(false);
+                const updatedRow = createGiveawayButtons(false, giveaway);
 
                 await interaction.message.edit({
                     embeds: [updatedEmbed],
@@ -131,67 +151,16 @@ export const giveawayEndHandler = {
                 );
             }
 
-            const participants = giveaway.participants || [];
-            const winners = selectWinners(participants, giveaway.winnerCount);
-
-            giveaway.ended = true;
-            giveaway.isEnded = true;
-            giveaway.winnerIds = winners;
-            giveaway.endedAt = new Date().toISOString();
-            giveaway.endedBy = interaction.user.id;
-
-            await saveGiveaway(client, interaction.guildId, giveaway);
+            const { winners, participantCount } = await concludeGiveaway(client, giveaway, interaction.user.id);
+            const participants = { length: participantCount };
 
             logger.info(`Giveaway ended via button by ${interaction.user.tag}: ${interaction.message.id}`);
-
-            const updatedEmbed = createGiveawayEmbed(giveaway, 'ended', winners);
-            const updatedRow = createGiveawayButtons(true);
-
-            await interaction.message.edit({
-                content: '🎉 **GIVEAWAY ENDED** 🎉',
-                embeds: [updatedEmbed],
-                components: [updatedRow]
-            });
-
-            try {
-                await logEvent({
-                    client,
-                    guildId: interaction.guildId,
-                    eventType: EVENT_TYPES.GIVEAWAY_WINNER,
-                    data: {
-                        description: `Giveaway ended with ${winners.length} winner(s)`,
-                        channelId: interaction.channelId,
-                        userId: interaction.user.id,
-                        fields: [
-                            {
-                                name: '🎁 Prize',
-                                value: giveaway.prize || 'Mystery Prize!',
-                                inline: true
-                            },
-                            {
-                                name: '🏆 Winners',
-                                value: winners.length > 0 
-                                    ? winners.map(id => `<@${id}>`).join(', ')
-                                    : 'No valid entries',
-                                inline: false
-                            },
-                            {
-                                name: '👥 Total Entries',
-                                value: participants.length.toString(),
-                                inline: true
-                            }
-                        ]
-                    }
-                });
-            } catch (logError) {
-                logger.debug('Error logging giveaway end event:', logError);
-            }
 
             await interaction.reply({
                 embeds: [
                     successEmbed(
                         `Giveaway Ended ✅`,
-                        `The giveaway has been ended and ${winners.length} winner(s) have been selected!`
+                        `The giveaway has ended and ${winners.length} winner(s) were selected. The winner animation is playing on the giveaway message.`
                     )
                 ],
                 flags: MessageFlags.Ephemeral
@@ -261,6 +230,7 @@ export const giveawayRerollHandler = {
             const newWinners = selectWinners(participants, giveaway.winnerCount);
 
             giveaway.winnerIds = newWinners;
+            giveaway.claims = {};
             giveaway.rerolledAt = new Date().toISOString();
             giveaway.rerolledBy = interaction.user.id;
 
@@ -269,7 +239,7 @@ export const giveawayRerollHandler = {
             logger.info(`Giveaway rerolled via button by ${interaction.user.tag}: ${interaction.message.id}`);
 
             const updatedEmbed = createGiveawayEmbed(giveaway, 'reroll', newWinners);
-            const updatedRow = createGiveawayButtons(true);
+            const updatedRow = createGiveawayButtons(true, giveaway);
 
             await interaction.message.edit({
                 content: '🔄 **GIVEAWAY REROLLED** 🔄',
@@ -380,6 +350,68 @@ export const giveawayViewHandler = {
                 customId: 'giveaway_view',
                 handler: 'giveaway'
             });
+        }
+    }
+};
+
+export const giveawayClaimHandler = {
+    customId: 'giveaway_claim',
+    async execute(interaction, client) {
+        try {
+            if (!interaction.inGuild()) return;
+
+            const list = await getGuildGiveaways(client, interaction.guildId);
+            const giveaway = list.find((g) => g.messageId === interaction.message.id);
+            if (!giveaway) {
+                return replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'This giveaway could not be found.' });
+            }
+            if (giveaway.animating) {
+                return replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'The winner is still being drawn. Try again in a moment.' });
+            }
+            const winnerIds = giveaway.winnerIds ?? [];
+            if (!winnerIds.includes(interaction.user.id)) {
+                return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'Only the winners of this giveaway can claim the prize.' });
+            }
+
+            const template = await getTemplate(client, interaction.guildId);
+            const where = template.ticketChannelId ? `<#${template.ticketChannelId}>` : null;
+            const embed = new RichEmbed()
+                .setColor(0xf1c40f)
+                .setTitle('You won! Claim your prize')
+                .setDescription([
+                    `Prize: **${giveaway.prize}**`,
+                    '',
+                    where ? template.claimMessage.replace(/\{tickets\}/g, where) : 'Contact the host to claim your prize.',
+                    where ? `\nTickets channel: ${where}` : `\nHost: <@${giveaway.hostId}>`,
+                ].join('\n').slice(0, 4000));
+
+            const payload = { embeds: [embed], flags: MessageFlags.Ephemeral };
+            if (where) {
+                payload.components = [new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setStyle(ButtonStyle.Link)
+                        .setLabel('Go to the tickets channel')
+                        .setURL(`https://discord.com/channels/${interaction.guildId}/${template.ticketChannelId}`),
+                )];
+            }
+            await interaction.reply(payload);
+
+            // Remember who claimed and show it on the giveaway message
+            const first = !giveaway.claims?.[interaction.user.id];
+            if (first) {
+                const updated = await updateGiveaway(client, interaction.guildId, giveaway.messageId, (g) => {
+                    g.claims = { ...(g.claims ?? {}), [interaction.user.id]: Date.now() };
+                });
+                if (updated) {
+                    await interaction.message.edit({
+                        embeds: [createGiveawayEmbed(updated, 'ended', winnerIds)],
+                        components: [createGiveawayButtons(true, updated)],
+                    }).catch(() => {});
+                }
+            }
+        } catch (error) {
+            logger.error('Error in giveaway claim handler:', error);
+            await handleInteractionError(interaction, error, { type: 'button', customId: 'giveaway_claim', handler: 'giveaway' });
         }
     }
 };

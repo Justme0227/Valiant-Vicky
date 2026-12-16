@@ -1,22 +1,41 @@
-import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, ChannelType, MessageFlags } from 'discord.js';
-import { errorEmbed, successEmbed } from '../../utils/embeds.js';
+import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
+import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { saveGiveaway } from '../../utils/giveaways.js';
-import { 
-    parseDuration, 
-    validatePrize, 
+import {
+    parseDuration,
+    validatePrize,
     validateWinnerCount,
-    createGiveawayEmbed, 
-    createGiveawayButtons 
+    createGiveawayEmbed,
+    createGiveawayButtons
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
+import { downloadImage } from '../../utils/imageHost.js';
+import { getTemplate, canCustomizeLook, makeLook, buildAssetFiles, MAX_ASSET_BYTES } from '../../utils/giveawayTemplate.js';
 
 import { botConfig } from '../../config/bot.js';
 
 const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
+
+/** Options that change how the giveaway looks or who can enter: only the people the owner picked may use them. */
+const CUSTOM_OPTIONS = ['title', 'description', 'color', 'footer', 'requirements', 'required_role', 'min_days', 'image', 'thumbnail'];
+
+async function readImage(attachment) {
+    if (!attachment) return null;
+    if (!/^image\//.test(attachment.contentType ?? '')) {
+        throw new TitanBotError('Not an image', ErrorTypes.VALIDATION, `${attachment.name} is not an image.`, {});
+    }
+    const { buffer, ext } = await downloadImage(attachment.url).catch((error) => {
+        throw new TitanBotError('Image download failed', ErrorTypes.VALIDATION, `Could not read ${attachment.name}: ${error.message}`, {});
+    });
+    if (buffer.length > MAX_ASSET_BYTES) {
+        throw new TitanBotError('Image too big', ErrorTypes.VALIDATION, `${attachment.name} is bigger than 5 MB.`, {});
+    }
+    return { buffer, ext };
+}
 
 export default {
     data: new SlashCommandBuilder()
@@ -25,9 +44,7 @@ export default {
         .addStringOption((option) =>
             option
                 .setName("duration")
-                .setDescription(
-                    "How long the giveaway should last (e.g., 1h, 30m, 5d).",
-                )
+                .setDescription("How long the giveaway should last (e.g., 1h, 30m, 5d).")
                 .setRequired(true),
         )
         .addIntegerOption((option) =>
@@ -51,6 +68,15 @@ export default {
                 .addChannelTypes(ChannelType.GuildText)
                 .setRequired(false),
         )
+        .addStringOption((o) => o.setName('title').setDescription('Editors only: a different title (you can use {prize})').setMaxLength(256))
+        .addStringOption((o) => o.setName('description').setDescription('Editors only: a different description').setMaxLength(2000))
+        .addStringOption((o) => o.setName('color').setDescription('Editors only: embed color as hex, e.g. #f1c40f').setMaxLength(7))
+        .addStringOption((o) => o.setName('footer').setDescription('Editors only: a different footer').setMaxLength(200))
+        .addStringOption((o) => o.setName('requirements').setDescription('Editors only: extra requirements shown on the giveaway (separate with ;)').setMaxLength(500))
+        .addRoleOption((o) => o.setName('required_role').setDescription('Editors only: members need this role to enter'))
+        .addIntegerOption((o) => o.setName('min_days').setDescription('Editors only: members must be in the server this many days').setMinValue(0).setMaxValue(365))
+        .addAttachmentOption((o) => o.setName('image').setDescription('Editors only: a different big image'))
+        .addAttachmentOption((o) => o.setName('thumbnail').setDescription('Editors only: a different small image'))
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
     async execute(interaction) {
@@ -95,8 +121,45 @@ export default {
             );
         }
 
-        const endTime = Date.now() + durationMs;
+        // --- the look: the owner's default, unless this person was allowed to change it
+        const template = await getTemplate(interaction.client, interaction.guildId);
+        const wantsCustom = CUSTOM_OPTIONS.filter((name) => interaction.options.get(name) !== null);
+        if (wantsCustom.length && !canCustomizeLook(template, interaction.guild, interaction.member)) {
+            throw new TitanBotError(
+                'Custom giveaway look not allowed',
+                ErrorTypes.PERMISSION,
+                'Only people the owner picked can change how a giveaway looks. Run the command again without the extra options and it will use the server\'s default look.',
+                { userId: interaction.user.id, options: wantsCustom }
+            );
+        }
 
+        const overrides = {};
+        const title = interaction.options.getString('title');
+        const description = interaction.options.getString('description');
+        const footer = interaction.options.getString('footer');
+        const colorText = interaction.options.getString('color');
+        if (title) overrides.title = title;
+        if (description) overrides.description = description;
+        if (footer) overrides.footer = footer;
+        if (colorText) {
+            if (!/^#?[0-9a-f]{6}$/i.test(colorText.trim())) {
+                throw new TitanBotError('Bad color', ErrorTypes.VALIDATION, 'The color must be a hex code like #f1c40f.', { colorText });
+            }
+            overrides.color = parseInt(colorText.trim().replace('#', ''), 16);
+        }
+        const extraLines = (interaction.options.getString('requirements') ?? '').split(/[;\n]/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
+        if (extraLines.length) overrides.requirementLines = [...template.requirementLines, ...extraLines.map((l) => l.slice(0, 200))];
+
+        const roleIds = [...new Set([...template.requiredRoleIds, ...(interaction.options.getRole('required_role') ? [interaction.options.getRole('required_role').id] : [])])];
+        const minDays = Math.max(template.minDays || 0, interaction.options.getInteger('min_days') ?? 0);
+
+        const imageOverrides = {
+            image: await readImage(interaction.options.getAttachment('image')),
+            thumbnail: await readImage(interaction.options.getAttachment('thumbnail')),
+        };
+        const { files, names } = buildAssetFiles(template, imageOverrides);
+
+        const endTime = Date.now() + durationMs;
         const initialGiveawayData = {
             messageId: "placeholder",
             channelId: targetChannel.id,
@@ -109,16 +172,19 @@ export default {
             participants: [],
             isEnded: false,
             ended: false,
-            createdAt: new Date().toISOString()
+            createdAt: new Date().toISOString(),
+            look: makeLook(template, overrides, names),
+            requirements: { roleIds, minDays },
         };
 
         const embed = createGiveawayEmbed(initialGiveawayData, "active");
-        const row = createGiveawayButtons(false);
+        const row = createGiveawayButtons(false, initialGiveawayData);
 
         const giveawayMessage = await targetChannel.send({
-            content: "🎉 **NEW GIVEAWAY** 🎉",
+            content: "**NEW GIVEAWAY**",
             embeds: [embed],
             components: [row],
+            files,
         });
 
         initialGiveawayData.messageId = giveawayMessage.id;
@@ -142,26 +208,10 @@ export default {
                     channelId: targetChannel.id,
                     userId: interaction.user.id,
                     fields: [
-                        {
-                            name: 'Prize',
-                            value: prizeName,
-                            inline: true
-                        },
-                        {
-                            name: 'Winners',
-                            value: winnerCount.toString(),
-                            inline: true
-                        },
-                        {
-                            name: 'Duration',
-                            value: durationString,
-                            inline: true
-                        },
-                        {
-                            name: 'Channel',
-                            value: targetChannel.toString(),
-                            inline: true
-                        }
+                        { name: 'Prize', value: prizeName, inline: true },
+                        { name: 'Winners', value: winnerCount.toString(), inline: true },
+                        { name: 'Duration', value: durationString, inline: true },
+                        { name: 'Channel', value: targetChannel.toString(), inline: true }
                     ]
                 }
             });
@@ -174,7 +224,7 @@ export default {
         await InteractionHelper.safeReply(interaction, {
             embeds: [
                 successEmbed(
-                    `Giveaway Started! 🎉`,
+                    `Giveaway Started!`,
                     `A new giveaway for **${prizeName}** has been started in ${targetChannel} and will end in **${durationString}**.`,
                 ),
             ],
