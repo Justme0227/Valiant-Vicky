@@ -232,7 +232,16 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     return { channel, ticketData };
     
   } catch (error) {
-    rethrowTicketError(error, 'createTicket', 'Failed to create ticket. Please try again in a moment.', { guildId: guild?.id, userId: member?.id });
+    let msg = 'Failed to create ticket. Please try again in a moment.';
+    if (error?.code === 50013 || error?.code === 50001) {
+      msg = 'I am missing permissions to make the ticket channel. Give my role **Administrator** (or Manage Channels, Manage Roles, View Channel, Send Messages, Attach Files, Read Message History), put my role above the ticket staff role, and make sure I can see the ticket category.';
+    } else if (error?.code === 50035) {
+      msg = 'The ticket category or staff role set in /ticketconfig no longer exists. Please set them again.';
+    } else if (error?.code === 30013 || error?.code === 30005) {
+      msg = 'This server has hit Discord\'s channel limit.';
+    }
+    console.error('[ticket] createTicket failed:', error?.code, error?.message);
+    rethrowTicketError(error, 'createTicket', msg, { guildId: guild?.id, userId: member?.id });
   }
 }
 
