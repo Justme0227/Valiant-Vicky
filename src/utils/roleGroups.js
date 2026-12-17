@@ -23,11 +23,11 @@ export function canManageRole(guild, role) {
     return Boolean(role && me?.permissions.has(PermissionFlagsBits.ManageRoles) && !role.managed && role.id !== guild.id && role.position < me.roles.highest.position);
 }
 
-/** Makes one member's parent roles match their child roles. Returns how many roles were changed. */
-export async function syncMember(member, children) {
+/** Makes one member's parent roles match their child roles. Returns { added, removed }. */
+export async function syncMemberDetailed(member, children) {
     const guild = member.guild;
     const parentIds = new Set(Object.values(children).flat());
-    if (!parentIds.size) return 0;
+    if (!parentIds.size) return { added: 0, removed: 0 };
 
     const have = member.roles.cache;
     const wanted = new Set();
@@ -45,7 +45,46 @@ export async function syncMember(member, children) {
     }
     if (add.length) await member.roles.add(add, 'Role group: has a child role');
     if (remove.length) await member.roles.remove(remove, 'Role group: no child roles left');
-    return add.length + remove.length;
+    return { added: add.length, removed: remove.length };
+}
+
+/** Same as above, but returns only how many roles were changed. */
+export async function syncMember(member, children) {
+    const { added, removed } = await syncMemberDetailed(member, children);
+    return added + removed;
+}
+
+const syncingGuilds = new Set();
+export const isSyncingAll = (guildId) => syncingGuilds.has(guildId);
+
+/** Goes through EVERY member of the server. `onProgress(done, total)` is called now and then. */
+export async function syncAllMembers(guild, children, onProgress) {
+    if (syncingGuilds.has(guild.id)) throw new Error('already running');
+    syncingGuilds.add(guild.id);
+    try {
+        await guild.roles.fetch().catch(() => {});
+        const members = await guild.members.fetch();
+        const result = { total: members.size, changed: 0, added: 0, removed: 0, failed: 0 };
+        let done = 0;
+        for (const member of members.values()) {
+            try {
+                const { added, removed } = await syncMemberDetailed(member, children);
+                if (added || removed) {
+                    result.changed += 1;
+                    result.added += added;
+                    result.removed += removed;
+                    await new Promise((r) => setTimeout(r, 300));
+                }
+            } catch {
+                result.failed += 1;
+            }
+            done += 1;
+            if (onProgress && done % 25 === 0) await onProgress(done, result.total).catch(() => {});
+        }
+        return result;
+    } finally {
+        syncingGuilds.delete(guild.id);
+    }
 }
 
 // One at a time per member, and run again if something changed while we were busy
