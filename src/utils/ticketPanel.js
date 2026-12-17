@@ -60,7 +60,7 @@ const rememberCtx = (ctx, client, guild) => {
 // helpers
 // ---------------------------------------------------------------------------
 
-const isValidUrl = (s) => {
+export const isValidUrl = (s) => {
     try {
         const u = new URL(s);
         return u.protocol === 'https:' || u.protocol === 'http:';
@@ -68,12 +68,12 @@ const isValidUrl = (s) => {
         return false;
     }
 };
-const isValidHex = (s) => /^#?[0-9A-Fa-f]{6}$/.test(s);
-const trunc = (s, n) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
-const code = (s, n) => `\`${trunc(String(s).replace(/`/g, 'ˋ').replace(/\n/g, ' '), n)}\``;
-const newId = () => Math.random().toString(36).slice(2, 10);
+export const isValidHex = (s) => /^#?[0-9A-Fa-f]{6}$/.test(s);
+export const trunc = (s, n) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+export const code = (s, n) => `\`${trunc(String(s).replace(/`/g, 'ˋ').replace(/\n/g, ' '), n)}\``;
+export const newId = () => Math.random().toString(36).slice(2, 10);
 
-function infoColor() {
+export function infoColor() {
     try {
         const c = getColor('info');
         if (typeof c === 'number') return c;
@@ -85,8 +85,8 @@ const freshEmbed = () => ({ title: null, description: null, color: null, footer:
 const embedEmpty = (e) => !e.title && !e.description && !e.footer && !e.thumbnail && !e.image && !e.thumbnailFile && !e.imageFile;
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const KEEP_MARK = 'uploaded image (leave as is to keep)';
-const MAX_QUESTIONS = 5;
+export const KEEP_MARK = 'uploaded image (leave as is to keep)';
+export const MAX_QUESTIONS = 5;
 
 /** Questions <-> one line each: "Question text | long | optional" */
 function questionsToText(questions = []) {
@@ -106,7 +106,7 @@ function parseQuestions(text) {
     return { questions: out, notes };
 }
 
-async function downloadUpload(file) {
+export async function downloadUpload(file) {
     if (!/^image\/(png|jpe?g|gif|webp)$/.test(file.contentType ?? '') && !/\.(png|jpe?g|gif|webp)$/i.test(file.name ?? '')) throw new Error(`${file.name} is not an image`);
     if ((file.size ?? 0) > MAX_IMAGE_BYTES) throw new Error('the image is bigger than 5 MB');
     const res = await fetch(file.url, { signal: AbortSignal.timeout(20_000) });
@@ -396,7 +396,7 @@ function renderEditor(session) {
 
 // --- modals ---------------------------------------------------------------
 
-function textLabel(id, label, { value, max, style = TextInputStyle.Short, required = false, placeholder, description }) {
+export function textLabel(id, label, { value, max, style = TextInputStyle.Short, required = false, placeholder, description }) {
     const input = new TextInputBuilder().setCustomId(id).setStyle(style).setRequired(required).setMaxLength(max);
     if (value) input.setValue(String(value).slice(0, max));
     if (placeholder) input.setPlaceholder(placeholder.slice(0, 100));
@@ -404,7 +404,7 @@ function textLabel(id, label, { value, max, style = TextInputStyle.Short, requir
     if (description) l.setDescription(description.slice(0, 100));
     return l;
 }
-const fileLabel = (id, label) => new LabelBuilder().setLabel(label).setFileUploadComponent(new FileUploadBuilder().setCustomId(id).setRequired(false));
+export const fileLabel = (id, label) => new LabelBuilder().setLabel(label).setFileUploadComponent(new FileUploadBuilder().setCustomId(id).setRequired(false));
 const EMOJI_HINT = 'Paste emojis, or type :name: for server emojis';
 
 const MODALS = {
@@ -462,14 +462,14 @@ const MODALS = {
     },
 };
 
-const readText = (m, id) => {
+export const readText = (m, id) => {
     try {
         return m.fields.getTextInputValue(id)?.trim() ?? '';
     } catch {
         return '';
     }
 };
-const readRadio = (m, id) => {
+export const readRadio = (m, id) => {
     try {
         return m.fields.getRadioGroup(id) ?? null;
     } catch {
@@ -477,7 +477,7 @@ const readRadio = (m, id) => {
     }
 };
 
-const readFile = (m, id) => {
+export const readFile = (m, id) => {
     try {
         const found = m.fields.getUploadedFiles(id);
         return found ? [...found.values()][0] ?? null : null;

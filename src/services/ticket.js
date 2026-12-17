@@ -17,12 +17,20 @@ import { logTicketEvent } from '../utils/ticket/ticketLogging.js';
 import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
 import { PRIORITY_MAP } from '../utils/helpers.js';
+import { getWelcomeSettings, welcomeIsCustom, buildWelcomeEmbed } from '../utils/ticketWelcome.js';
+import { runTicketInterview } from '../utils/ticketInterview.js';
 const TICKET_DELETE_DELAY_MS = 3000;
 const TICKET_DELETE_DELAY_SECONDS = Math.floor(TICKET_DELETE_DELAY_MS / 1000);
 const TICKET_SERVICE = 'ticketService';
 
 function ticketUserError(message, userMessage, type = ErrorTypes.VALIDATION, context = {}) {
   throw createError(message, type, userMessage, { service: TICKET_SERVICE, ...context });
+}
+
+/** The bot's main message in a ticket: the one with the Status / Claimed By fields (works with any custom title). */
+function isTicketControlMessage(m) {
+  const e = m.embeds?.[0];
+  return !!e && !!e.fields?.some((f) => f.name === 'Claimed By') && !!e.fields?.some((f) => f.name === 'Status');
 }
 
 function requireTicket(ticketData, channel) {
@@ -184,21 +192,34 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     
     const priorityInfo = PRIORITY_MAP[priority] || PRIORITY_MAP.none;
     
-    const embed = createEmbed({
-      title: `Ticket #${ticketNumber}`,
-      description: `${member.toString()}, thanks for creating a ticket!\n\n**Reason:** ${reason}\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
-      color: priorityInfo.color,
-      fields: [
-        { name: 'Status', value: '🟢 Open', inline: true },
-        { name: 'Claimed By', value: 'Not claimed', inline: true },
-        { name: 'Created', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
-        ...(extra.answers || []).slice(0, 5).map((a) => ({
-          name: String(a.question).slice(0, 256),
-          value: String(a.answer || '—').slice(0, 1024),
-          inline: false,
-        })),
-      ],
-    });
+    const welcome = getWelcomeSettings(config, extra.typeId);
+    const fields = [
+      { name: 'Status', value: '🟢 Open', inline: true },
+      { name: 'Claimed By', value: 'Not claimed', inline: true },
+      { name: 'Created', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
+      ...(extra.answers || []).slice(0, 5).map((a) => ({
+        name: String(a.question).slice(0, 256),
+        value: String(a.answer || '—').slice(0, 1024),
+        inline: false,
+      })),
+    ];
+    const vars = { user: member.toString(), username: member.user?.username || 'user', number: ticketNumber, reason, type: reason, priority: `${priorityInfo.emoji} ${priorityInfo.label}`, server: guild.name };
+
+    let embed;
+    let welcomeAttachments = [];
+    if (welcomeIsCustom(welcome)) {
+      const fallback = typeof priorityInfo.color === 'number' ? priorityInfo.color : (/^#?[0-9a-f]{6}$/i.test(priorityInfo.color || '') ? parseInt(priorityInfo.color.replace('#', ''), 16) : 0x3498db);
+      const built = buildWelcomeEmbed(welcome, vars, fields, fallback);
+      embed = built.embed;
+      welcomeAttachments = built.files;
+    } else {
+      embed = createEmbed({
+        title: `Ticket #${ticketNumber}`,
+        description: `${member.toString()}, thanks for creating a ticket!\n\n**Reason:** ${reason}\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
+        color: priorityInfo.color,
+        fields,
+      });
+    }
     
     const row = buildTicketControlRow();
     
@@ -217,13 +238,14 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       );
     }
     
-    const staffMention = config.ticketStaffRoleId ? ` <@&${config.ticketStaffRoleId}>` : '';
-    const messageContent = `${member.toString()}${staffMention}`;
+    const staffMention = config.ticketStaffRoleId && welcome.pingStaff !== false ? ` <@&${config.ticketStaffRoleId}>` : '';
+    const messageContent = `${welcome.pingUser === false ? '' : member.toString()}${staffMention}`.trim();
     
     const ticketMessage = await channel.send({ 
-      content: messageContent,
+      content: messageContent || undefined,
       embeds: [embed],
-      components: [row] 
+      components: [row],
+      ...(welcomeAttachments.length ? { files: welcomeAttachments } : {}),
     });
 
     await ticketMessage.pin().catch(() => {});
@@ -246,6 +268,12 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       }
     });
     
+    if (welcome.interview?.enabled) {
+      runTicketInterview({ channel, member, interview: welcome.interview, staffRoleId: config.ticketStaffRoleId }).catch((error) => {
+        logger.warn(`[TicketInterview] stopped in ${channel.id}: ${error.message}`);
+      });
+    }
+
     return { channel, ticketData };
     
   } catch (error) {
@@ -373,8 +401,7 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
     
     const messages = await channel.messages.fetch();
     const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
+      isTicketControlMessage(m)
     );
     
     if (ticketMessage) {
@@ -390,7 +417,9 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
         description: embed.description || 'Ticket discussion',
         color: '#e74c3c',
         fields: embed.fields || [],
-        footer: embed.footer
+        footer: embed.footer,
+        thumbnail: embed.thumbnail?.url || null,
+        image: embed.image?.url || null
       });
       
       await ticketMessage.edit({ 
@@ -466,8 +495,7 @@ export async function claimTicket(channel, claimer) {
     
     const messages = await channel.messages.fetch();
     const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
+      isTicketControlMessage(m)
     );
     
     if (ticketMessage) {
@@ -592,8 +620,7 @@ export async function reopenTicket(channel, reopener) {
     
     const messages = await channel.messages.fetch();
     const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
+      isTicketControlMessage(m)
     );
     
     if (ticketMessage) {
@@ -914,8 +941,7 @@ export async function unclaimTicket(channel, unclaimer) {
     
     const messages = await channel.messages.fetch();
     const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
+      isTicketControlMessage(m)
     );
     
     if (ticketMessage) {
@@ -1024,8 +1050,7 @@ export async function updateTicketPriority(channel, priority, updater) {
     
     const messages = await channel.messages.fetch();
     const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
+      isTicketControlMessage(m)
     );
     
     if (ticketMessage) {
@@ -1036,7 +1061,9 @@ export async function updateTicketPriority(channel, priority, updater) {
         description: embed.description?.split('\n**Priority:**')[0] + `\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
         color: priorityInfo.color,
         fields: embed.fields || [],
-        footer: embed.footer
+        footer: embed.footer,
+        thumbnail: embed.thumbnail?.url || null,
+        image: embed.image?.url || null
       });
       
       await ticketMessage.edit({ embeds: [updatedEmbed] });

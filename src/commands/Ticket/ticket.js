@@ -8,6 +8,7 @@ import { handleInteractionError, replyUserError, ErrorTypes } from '../../utils/
 
 import ticketConfig from './modules/ticket_dashboard.js';
 import { openTicketPanelEditor } from '../../utils/ticketPanel.js';
+import { openTicketWelcomeEditor } from '../../utils/ticketWelcome.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -96,6 +97,11 @@ export default {
             subcommand
                 .setName("panel")
                 .setDescription("Design the ticket panel: stacked embeds, images, emojis and a ticket-type dropdown"),
+        )
+        .addSubcommand((subcommand) =>
+            subcommand
+                .setName("welcome")
+                .setDescription("Edit the message a new ticket opens with, and the questions the bot asks in it"),
         ),
     category: "ticket",
 
@@ -130,6 +136,15 @@ export default {
             } catch (error) {
                 logger.error('Ticket panel editor failed to open', { error: error.message, guildId: interaction.guildId });
                 return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Could not open the ticket panel editor. Please try again.' });
+            }
+        }
+
+        if (subcommand === "welcome") {
+            try {
+                return await openTicketWelcomeEditor(interaction, client);
+            } catch (error) {
+                logger.error('Ticket welcome editor failed to open', { error: error.message, guildId: interaction.guildId });
+                return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Could not open the ticket welcome editor. Please try again.' });
             }
         }
 
