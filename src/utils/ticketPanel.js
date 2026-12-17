@@ -446,7 +446,7 @@ const MODALS = {
             textLabel('label', 'Name', { value: o?.label, max: 100, required: true, placeholder: 'General Support' }),
             textLabel('description', 'Description (optional)', { value: o?.description, max: 100, placeholder: 'Ask a question or get help' }),
             textLabel('emoji', 'Emoji (optional)', { value: o?.emoji, max: 100, placeholder: '🎫 or :your_emoji:', description: 'Paste an emoji, or type :name: for a server emoji' }),
-            textLabel('channelName', 'Ticket channel name (optional)', { value: o?.channelName, max: 60, placeholder: 'joinpv-{number}', description: '{number} = 01, 02, 03... for this type. {user} = their name' }),
+            textLabel('channelName', 'Ticket channel name (optional)', { value: o?.channelName, max: 60, placeholder: 'joinpv', description: 'Just the name. The number (01, 02...) is added automatically' }),
         );
         if (o) {
             modal.addLabelComponents(

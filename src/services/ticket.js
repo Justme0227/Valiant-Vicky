@@ -121,7 +121,8 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     let channelName = `ticket-${ticketNumber}`;
     if (extra.channelNameTemplate) {
       const typeNumber = await incrementTypeTicketCounter(guild.id, extra.typeId || 'type');
-      const custom = extra.channelNameTemplate
+      const base = /\{number\}/i.test(extra.channelNameTemplate) ? extra.channelNameTemplate : `${extra.channelNameTemplate}-{number}`;
+      const custom = base
         .replace(/\{number\}/gi, typeNumber)
         .replace(/\{user\}/gi, member.user?.username || 'user')
         .toLowerCase()
