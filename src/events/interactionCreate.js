@@ -87,7 +87,7 @@ const COMMAND_ERROR_SUBTYPES = {
  * Custom ID prefixes whose buttons, menus and modals are handled by collectors /
  * awaitModalSubmit inside a command. The router must never answer these.
  */
-const INLINE_HANDLED_PREFIXES = ['eb_main:', 'welcome_editor:', 'tp_edit:'];
+const INLINE_HANDLED_PREFIXES = ['eb_main:', 'welcome_editor:', 'tp_edit:', 'tw_edit:'];
 
 function isInlineHandled(customId = '') {
   return INLINE_HANDLED_PREFIXES.some((prefix) => customId.startsWith(prefix));
