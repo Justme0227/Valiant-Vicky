@@ -34,7 +34,7 @@ export const blankWelcome = () => ({
     title: null, description: null, color: null, footer: null,
     thumbnail: null, image: null, thumbnailFile: null, imageFile: null,
     pingUser: true, pingStaff: true,
-    interview: { enabled: false, pingUser: true, pingStaff: true, timeoutMin: 10, questions: [] },
+    interview: { enabled: false, title: null, pingUser: true, pingStaff: true, timeoutMin: 10, questions: [] },
 });
 
 /** The settings for one ticket type; types without their own settings use the default ones. */
@@ -162,7 +162,7 @@ async function render(session) {
         `**Images** › small ${w.thumbnail || w.thumbnailFile ? 'set' : 'none'}, large ${w.image || w.imageFile ? 'set' : 'none'}`,
         `**Pings** › member ${yes(w.pingUser)}, staff ${yes(w.pingStaff)}`,
         '',
-        `**Questions in the ticket** › ${w.interview.enabled ? 'ON' : 'OFF'} · wait ${w.interview.timeoutMin} min per answer · ping member ${yes(w.interview.pingUser)} · ping staff at the end ${yes(w.interview.pingStaff)}`,
+        `**Questions in the ticket** › ${w.interview.enabled ? 'ON' : 'OFF'} · title ${w.interview.title ? `\`${trunc(w.interview.title, 30)}\`` : '`📝 Ticket Questions`'} · wait ${w.interview.timeoutMin} min per answer · ping member ${yes(w.interview.pingUser)} · ping staff at the end ${yes(w.interview.pingStaff)}`,
         qs.length ? qs.map((q, n) => `${q.enabled !== false ? '✅' : '⛔'} ${n + 1}. ${trunc(q.text, 80)}`).join('\n') : '*No questions yet. Press **Edit Questions** to add some.*',
         '',
         '-# Placeholders: {user} {username} {number} {reason} {priority} {server}. Everything saves as soon as you change it.',
@@ -187,10 +187,12 @@ const MODALS = {
     questions: (w) => new ModalBuilder().setTitle('Ticket questions').addLabelComponents(
         textLabel('questions', 'One question per line (max 10)', {
             value: w.interview.questions.map((q) => q.text).join('\n'), max: 3000, style: TextInputStyle.Paragraph,
-            placeholder: 'Why do you want to join?\nHow old are you?',
+            placeholder: '🎮 What is your Roblox username?\n💬 Why do you want to join?',
+            description: 'Start a line with an emoji to show it next to the question',
         }),
     ),
     isettings: (w) => new ModalBuilder().setTitle('Question settings').addLabelComponents(
+        textLabel('qtitle', 'Title of the answers embed', { value: w.interview.title, max: 100, placeholder: '📝 Ticket Questions', description: 'Blank = 📝 Ticket Questions. Emojis work' }),
         textLabel('timeout', 'Minutes to wait for each answer (1-60)', { value: String(w.interview.timeoutMin), max: 2, required: true }),
         new LabelBuilder().setLabel('Ping the member for each question?').setRadioGroupComponent(
             new RadioGroupBuilder().setCustomId('pinguser').setRequired(false).addOptions([
@@ -279,7 +281,7 @@ async function handle(session, i, action) {
         case 'questions': {
             const m = await ask(session, i, 'questions');
             if (!m) return;
-            const lines = readText(m, 'questions').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, MAX_QUESTIONS).map((l) => l.slice(0, 300));
+            const lines = readText(m, 'questions').split('\n').map((l) => l.trim().replace(/^(?:[-*•]\s+|#+\s+)/, '')).filter((l) => l && !/^-#/.test(l)).slice(0, MAX_QUESTIONS).map((l) => l.slice(0, 300));
             await mutate(client, guildId, session.key, (r) => {
                 const old = r.interview.questions;
                 r.interview.questions = lines.map((text, n) => {
@@ -303,7 +305,9 @@ async function handle(session, i, action) {
             const m = await ask(session, i, 'isettings');
             if (!m) return;
             const minutes = Number.parseInt(readText(m, 'timeout'), 10);
+            const qtitle = readText(m, 'qtitle');
             await mutate(client, guildId, session.key, (r) => {
+                r.interview.title = qtitle || null;
                 if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 60) r.interview.timeoutMin = minutes;
                 const u = readRadio(m, 'pinguser'); if (u) r.interview.pingUser = u === 'yes';
                 const s = readRadio(m, 'pingstaff'); if (s) r.interview.pingStaff = s === 'yes';

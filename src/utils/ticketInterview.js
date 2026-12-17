@@ -5,16 +5,24 @@
  */
 import { RichEmbed } from './richEmbed.js';
 import { logger } from './logger.js';
+import { createEmojiContext, resolveEmojis } from './emojiResolver.js';
 
 const trunc = (s, n) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
 
-function summaryEmbed(questions, answers, doneText) {
+const LEADING_EMOJI = /^(<a?:\w+:\d+>|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
+
+/** "🎮 What is your name?" shows the emoji instead of a number. */
+function questionLabel(text, n) {
+    return LEADING_EMOJI.test(text) ? text : `${n + 1}. ${text}`;
+}
+
+function summaryEmbed(questions, answers, doneText, title) {
     const embed = new RichEmbed()
         .setColor(0xf1c40f)
-        .setTitle('📝 Ticket Questions')
+        .setTitle(trunc(title || '📝 Ticket Questions', 256))
         .setDescription(doneText ?? 'Please answer the questions below. Your answers show up here.');
     embed.addFields(questions.map((q, n) => ({
-        name: trunc(`${n + 1}. ${q.text}`, 256),
+        name: trunc(questionLabel(q.text, n), 256),
         value: answers[n] !== undefined ? trunc(answers[n] || '—', 700) : (n === answers.length ? '*Waiting for an answer…*' : '*Not asked yet*'),
         inline: false,
     })));
@@ -36,8 +44,13 @@ function readAnswer(message) {
  * @param {string|null} opts.staffRoleId
  */
 export async function runTicketInterview({ channel, member, interview, staffRoleId }) {
-    const questions = (interview.questions ?? []).filter((q) => q.enabled !== false && q.text).slice(0, 10);
+    let ctx = null;
+    try { ctx = await createEmojiContext(channel.client, channel.guild); } catch { /* plain text emojis still work */ }
+    const fill = (t) => (ctx ? resolveEmojis(t, ctx).text : t);
+    const questions = (interview.questions ?? []).filter((q) => q.enabled !== false && q.text).slice(0, 10).map((q) => ({ ...q, text: fill(q.text) }));
     if (!questions.length) return;
+    const title = interview.title ? fill(interview.title) : null;
+    const asks = [];
     const timeoutMs = Math.min(Math.max(Number(interview.timeoutMin) || 10, 1), 60) * 60_000;
     const mention = interview.pingUser === false ? undefined : member.toString();
     const answers = [];
@@ -50,13 +63,14 @@ export async function runTicketInterview({ channel, member, interview, staffRole
     }).catch(() => null);
     if (!hello?.size) return;
 
-    const summary = await channel.send({ content: mention, embeds: [summaryEmbed(questions, answers)] });
+    const summary = await channel.send({ content: mention, embeds: [summaryEmbed(questions, answers, undefined, title)] });
 
     for (let n = 0; n < questions.length; n++) {
         const ask = await channel.send({
             content: mention,
             embeds: [new RichEmbed().setColor(0xf1c40f).setTitle(`❓ Question ${n + 1} of ${questions.length}`).setDescription(questions[n].text)],
         });
+        asks.push(ask);
 
         const got = await channel.awaitMessages({
             filter: (m) => m.author.id === member.id && !m.author.bot,
@@ -67,15 +81,17 @@ export async function runTicketInterview({ channel, member, interview, staffRole
 
         if (!reply) {
             await ask.edit({ embeds: [new RichEmbed().setColor(0x95a5a6).setTitle(`❓ Question ${n + 1} of ${questions.length}`).setDescription(`${questions[n].text}\n\n*No answer, so the rest of the questions were skipped.*`)] }).catch(() => {});
-            await summary.edit({ embeds: [summaryEmbed(questions, answers, 'The member did not answer in time, so the remaining questions were skipped.')] }).catch(() => {});
+            await summary.edit({ embeds: [summaryEmbed(questions, answers, 'The member did not answer in time, so the remaining questions were skipped.', title)] }).catch(() => {});
             return;
         }
 
         answers.push(readAnswer(reply));
-        await summary.edit({ embeds: [summaryEmbed(questions, answers)] }).catch((error) => logger.warn(`[TicketInterview] could not update the answers embed: ${error.message}`));
+        await summary.edit({ embeds: [summaryEmbed(questions, answers, undefined, title)] }).catch((error) => logger.warn(`[TicketInterview] could not update the answers embed: ${error.message}`));
     }
 
-    await summary.edit({ embeds: [summaryEmbed(questions, answers, '✅ All questions answered. Staff will read this and get back to you.')] }).catch(() => {});
+    await summary.edit({ embeds: [summaryEmbed(questions, answers, '✅ All questions answered. Staff will read this and get back to you.', title)] }).catch(() => {});
+    // The individual question messages are no longer needed: the answers embed keeps everything.
+    await Promise.all(asks.map((m) => m.delete().catch(() => {})));
     const staff = interview.pingStaff !== false && staffRoleId ? `<@&${staffRoleId}>` : '';
     await channel.send({
         content: staff || undefined,
