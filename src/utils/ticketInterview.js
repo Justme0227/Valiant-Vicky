@@ -42,6 +42,14 @@ export async function runTicketInterview({ channel, member, interview, staffRole
     const mention = interview.pingUser === false ? undefined : member.toString();
     const answers = [];
 
+    // Wait until the member says something in the ticket first, then start asking.
+    const hello = await channel.awaitMessages({
+        filter: (m) => m.author.id === member.id && !m.author.bot,
+        max: 1,
+        time: 30 * 60_000,
+    }).catch(() => null);
+    if (!hello?.size) return;
+
     const summary = await channel.send({ content: mention, embeds: [summaryEmbed(questions, answers)] });
 
     for (let n = 0; n < questions.length; n++) {
