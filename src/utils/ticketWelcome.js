@@ -119,6 +119,7 @@ async function render(session) {
     const w = getWelcomeSettings({ ticketWelcome: { [session.key]: config.ticketWelcome?.[session.key] ?? config.ticketWelcome?.default } }, session.key);
     const own = !!config.ticketWelcome?.[session.key];
     const current = types.find((t) => t.id === session.key);
+    session.w = w;
     const id = (a) => `${PREFIX}:${session.sid}:${a}`;
     const qs = w.interview.questions;
 
@@ -207,8 +208,7 @@ const MODALS = {
 };
 
 async function ask(session, i, kind) {
-    const config = (await getGuildConfig(session.client, session.guildId)) || {};
-    const w = getWelcomeSettings({ ticketWelcome: { [session.key]: config.ticketWelcome?.[session.key] ?? config.ticketWelcome?.default } }, session.key);
+    const w = session.w ?? blankWelcome();
     const modalId = `${PREFIX}:${session.sid}:modal:${kind}:${Date.now()}`;
     await i.showModal(MODALS[kind](w).setCustomId(modalId));
     return i.awaitModalSubmit({ time: MODAL_MS, filter: (x) => x.customId === modalId && x.user.id === session.userId }).catch(() => null);
@@ -216,7 +216,11 @@ async function ask(session, i, kind) {
 
 async function handle(session, i, action) {
     const { client, guildId } = session;
-    const refresh = async (target) => target.update(await render(session));
+    // Say "got it" right away (Discord only waits 3 seconds), then redraw the editor when the saving is done.
+    const refresh = async (target) => {
+        await target.deferUpdate().catch(() => {});
+        return session.root.editReply(await render(session));
+    };
 
     switch (action) {
         case 'type':
@@ -344,7 +348,7 @@ async function handle(session, i, action) {
 
 /** Opens the editor. The interaction must already be deferred (ephemeral). */
 export async function openTicketWelcomeEditor(interaction, client) {
-    const session = { sid: interaction.id, userId: interaction.user.id, guildId: interaction.guildId, client, key: 'default', lastInteraction: interaction };
+    const session = { sid: interaction.id, userId: interaction.user.id, guildId: interaction.guildId, client, key: 'default', lastInteraction: interaction, root: interaction };
     await interaction.editReply(await render(session));
     const message = await interaction.fetchReply();
     const collector = message.createMessageComponentCollector({
