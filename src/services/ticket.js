@@ -10,7 +10,7 @@ import {
 } from 'discord.js';
 import { buildStandardLogEmbed, formatLogLine } from '../utils/logging/logEmbeds.js';
 import { getGuildConfig } from './config/guildConfig.js';
-import { getTicketData, saveTicketData, deleteTicketData, getOpenTicketCountForUser, incrementTicketCounter } from '../utils/database.js';
+import { getTicketData, saveTicketData, deleteTicketData, getOpenTicketCountForUser, incrementTicketCounter, incrementTypeTicketCounter } from '../utils/database.js';
 import { logger } from '../utils/logger.js';
 import { createEmbed, errorEmbed } from '../utils/embeds.js';
 import { logTicketEvent } from '../utils/ticket/ticketLogging.js';
@@ -79,7 +79,7 @@ export const getUserTicketCount = wrapServiceBoundary(async function getUserTick
   context: {},
 });
 
-export async function createTicket(guild, member, categoryId, reason = 'No reason provided', priority = 'none') {
+export async function createTicket(guild, member, categoryId, reason = 'No reason provided', priority = 'none', extra = {}) {
   try {
     const config = await getGuildConfig(guild.client, guild.id);
     const ticketConfig = config.tickets || {};
@@ -119,6 +119,17 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     const ticketNumber = await getNextTicketNumber(guild.id);
     
     let channelName = `ticket-${ticketNumber}`;
+    if (extra.channelNameTemplate) {
+      const typeNumber = await incrementTypeTicketCounter(guild.id, extra.typeId || 'type');
+      const custom = extra.channelNameTemplate
+        .replace(/\{number\}/gi, typeNumber)
+        .replace(/\{user\}/gi, member.user?.username || 'user')
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^\p{L}\p{N}_-]/gu, '')
+        .slice(0, 90);
+      if (custom) channelName = custom;
+    }
     
     if (priority !== 'none') {
       const priorityInfo = PRIORITY_MAP[priority];
@@ -180,6 +191,11 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
         { name: 'Status', value: '🟢 Open', inline: true },
         { name: 'Claimed By', value: 'Not claimed', inline: true },
         { name: 'Created', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
+        ...(extra.answers || []).slice(0, 5).map((a) => ({
+          name: String(a.question).slice(0, 256),
+          value: String(a.answer || '—').slice(0, 1024),
+          inline: false,
+        })),
       ],
     });
     

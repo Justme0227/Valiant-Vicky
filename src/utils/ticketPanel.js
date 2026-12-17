@@ -14,11 +14,13 @@
  */
 import {
     ActionRowBuilder,
+    AttachmentBuilder,
     ButtonBuilder,
     ButtonStyle,
     ChannelSelectMenuBuilder,
     ChannelType,
     EmbedBuilder,
+    FileUploadBuilder,
     LabelBuilder,
     MessageFlags,
     ModalBuilder,
@@ -79,8 +81,49 @@ function infoColor() {
     return 0x3498db;
 }
 
-const freshEmbed = () => ({ title: null, description: null, color: null, footer: null, thumbnail: null, image: null });
-const embedEmpty = (e) => !e.title && !e.description && !e.footer && !e.thumbnail && !e.image;
+const freshEmbed = () => ({ title: null, description: null, color: null, footer: null, thumbnail: null, image: null, thumbnailFile: null, imageFile: null });
+const embedEmpty = (e) => !e.title && !e.description && !e.footer && !e.thumbnail && !e.image && !e.thumbnailFile && !e.imageFile;
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const KEEP_MARK = 'uploaded image (leave as is to keep)';
+const MAX_QUESTIONS = 5;
+
+/** Questions <-> one line each: "Question text | long | optional" */
+function questionsToText(questions = []) {
+    return questions.map((q) => `${q.label}${q.long ? ' | long' : ''}${q.required === false ? ' | optional' : ''}`).join('\n');
+}
+function parseQuestions(text) {
+    const out = [];
+    const notes = [];
+    for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+        const [rawLabel, ...flags] = line.split('|').map((p) => p.trim());
+        if (!rawLabel) continue;
+        if (out.length >= MAX_QUESTIONS) { notes.push(`only the first ${MAX_QUESTIONS} questions were kept`); break; }
+        if (rawLabel.length > 45) notes.push(`"${trunc(rawLabel, 20)}" was cut to 45 characters`);
+        const f = flags.map((x) => x.toLowerCase());
+        out.push({ label: rawLabel.slice(0, 45), long: f.includes('long'), required: !f.includes('optional') });
+    }
+    return { questions: out, notes };
+}
+
+async function downloadUpload(file) {
+    if (!/^image\/(png|jpe?g|gif|webp)$/.test(file.contentType ?? '') && !/\.(png|jpe?g|gif|webp)$/i.test(file.name ?? '')) throw new Error(`${file.name} is not an image`);
+    if ((file.size ?? 0) > MAX_IMAGE_BYTES) throw new Error('the image is bigger than 5 MB');
+    const res = await fetch(file.url, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw new Error('could not download it');
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > MAX_IMAGE_BYTES) throw new Error('the image is bigger than 5 MB');
+    const ext = (file.name?.split('.').pop() || 'png').replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase() || 'png';
+    return { ext, b64: buffer.toString('base64') };
+}
+
+const assetName = (tag, kind, f) => `tp-${tag}-${kind}.${f.ext}`;
+function embedFiles(e, tag) {
+    const files = [];
+    if (e.imageFile) files.push(new AttachmentBuilder(Buffer.from(e.imageFile.b64, 'base64'), { name: assetName(tag, 'image', e.imageFile) }));
+    if (e.thumbnailFile) files.push(new AttachmentBuilder(Buffer.from(e.thumbnailFile.b64, 'base64'), { name: assetName(tag, 'thumb', e.thumbnailFile) }));
+    return files;
+}
 
 /** The saved panel, or a default built from the old /ticket setup values. */
 export function getPanelDesign(config) {
@@ -89,7 +132,7 @@ export function getPanelDesign(config) {
         return {
             embeds: saved.embeds.map((e) => ({ ...freshEmbed(), ...e })),
             placeholder: saved.placeholder || 'Select a ticket type…',
-            options: (saved.options ?? []).map((o) => ({ id: o.id || newId(), label: o.label, description: o.description ?? null, emoji: o.emoji ?? null })),
+            options: (saved.options ?? []).map((o) => ({ id: o.id || newId(), label: o.label, description: o.description ?? null, emoji: o.emoji ?? null, channelName: o.channelName ?? null, questions: Array.isArray(o.questions) ? o.questions : [] })),
         };
     }
     return {
@@ -99,7 +142,7 @@ export function getPanelDesign(config) {
             description: config?.ticketPanelMessage || 'Choose a ticket type below to open a ticket.',
         }],
         placeholder: 'Select a ticket type…',
-        options: [{ id: 'general', label: 'General Support', description: 'Ask a question or get help', emoji: '🎫' }],
+        options: [{ id: 'general', label: 'General Support', description: 'Ask a question or get help', emoji: '🎫', channelName: null, questions: [] }],
     };
 }
 
@@ -137,14 +180,16 @@ function parseOptionEmoji(raw, ctx) {
 // rendering the real panel
 // ---------------------------------------------------------------------------
 
-function buildPanelEmbed(e, ctx) {
+function buildPanelEmbed(e, ctx, tag = 0) {
     const r = (t, customAllowed = true) => (t ? resolveEmojis(t, ctx, { customAllowed }).text : t);
     const embed = new EmbedBuilder().setColor(e.color && isValidHex(e.color) ? parseInt(e.color.replace('#', ''), 16) : infoColor());
     if (e.title) embed.setTitle(trunc(r(e.title), 256));
     if (e.description) embed.setDescription(trunc(r(e.description), 4096));
     if (e.footer) embed.setFooter({ text: trunc(r(e.footer, false), 2048) });
-    if (e.thumbnail && isValidUrl(e.thumbnail)) embed.setThumbnail(e.thumbnail);
-    if (e.image && isValidUrl(e.image)) embed.setImage(e.image);
+    if (e.thumbnailFile) embed.setThumbnail(`attachment://${assetName(tag, 'thumb', e.thumbnailFile)}`);
+    else if (e.thumbnail && isValidUrl(e.thumbnail)) embed.setThumbnail(e.thumbnail);
+    if (e.imageFile) embed.setImage(`attachment://${assetName(tag, 'image', e.imageFile)}`);
+    else if (e.image && isValidUrl(e.image)) embed.setImage(e.image);
     return embed;
 }
 
@@ -179,13 +224,15 @@ function panelComponents(design, ctx, config, { disabled = false } = {}) {
 
 /** The message posted in the panel channel. */
 export function renderPanelMessage(design, ctx, config, opts = {}) {
-    const embeds = design.embeds.filter((e) => !embedEmpty(e)).map((e) => buildPanelEmbed(e, ctx));
-    return { embeds, components: panelComponents(design, ctx, config, opts), allowedMentions: { parse: [] } };
+    const used = design.embeds.filter((e) => !embedEmpty(e));
+    const embeds = used.map((e, n) => buildPanelEmbed(e, ctx, n));
+    const files = used.flatMap((e, n) => embedFiles(e, n));
+    return { embeds, files, components: panelComponents(design, ctx, config, opts), allowedMentions: { parse: [] } };
 }
 
 function panelProblems(design, ctx) {
     const problems = [];
-    const embeds = design.embeds.filter((e) => !embedEmpty(e)).map((e) => buildPanelEmbed(e, ctx));
+    const embeds = design.embeds.filter((e) => !embedEmpty(e)).map((e, n) => buildPanelEmbed(e, ctx, n));
     if (!embeds.length) problems.push('add some text or an image to at least one embed');
     const size = embeds.reduce((n, e) => {
         const d = e.data;
@@ -200,18 +247,42 @@ function panelProblems(design, ctx) {
 // ---------------------------------------------------------------------------
 
 export async function handleTicketPanelSelect(interaction, client) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const config = await getGuildConfig(client, interaction.guildId);
     const design = getPanelDesign(config);
     const option = design.options.find((o) => o.id === interaction.values[0]);
     const reason = option ? option.label : 'Support';
+    const questions = (option?.questions ?? []).slice(0, MAX_QUESTIONS);
 
+    let replyTo = interaction;
+    let answers = [];
     try {
-        const { channel } = await createTicket(interaction.guild, interaction.member, config?.ticketCategoryId || null, reason, 'none');
-        await interaction.editReply({ content: `✅ Your **${trunc(reason, 80)}** ticket has been created: ${channel}` });
+        if (questions.length) {
+            const modalId = `tpf-${interaction.id}`;
+            const modal = new ModalBuilder().setCustomId(modalId).setTitle(trunc(option.label, 45));
+            questions.forEach((q, n) => modal.addLabelComponents(
+                new LabelBuilder().setLabel(trunc(q.label, 45)).setTextInputComponent(
+                    new TextInputBuilder().setCustomId(`q${n}`).setStyle(q.long ? TextInputStyle.Paragraph : TextInputStyle.Short).setRequired(q.required !== false).setMaxLength(q.long ? 1000 : 300),
+                ),
+            ));
+            await interaction.showModal(modal);
+            const submitted = await interaction.awaitModalSubmit({ time: MODAL_MS, filter: (m) => m.customId === modalId && m.user.id === interaction.user.id }).catch(() => null);
+            if (!submitted) return;
+            replyTo = submitted;
+            answers = questions.map((q, n) => ({ question: q.label, answer: readText(submitted, `q${n}`) }));
+        }
+        await replyTo.deferReply({ flags: MessageFlags.Ephemeral });
+
+        const { channel } = await createTicket(interaction.guild, interaction.member, config?.ticketCategoryId || null, reason, 'none', {
+            channelNameTemplate: option?.channelName || null,
+            typeId: option?.id,
+            answers,
+        });
+        await replyTo.editReply({ content: `✅ Your **${trunc(reason, 80)}** ticket has been created: ${channel}` });
     } catch (error) {
         logger.warn(`[TicketPanel] Could not open ticket for ${interaction.user.id}: ${error.message}`);
-        await interaction.editReply({ content: `❌ ${error.userMessage || 'Could not create your ticket. Please try again in a moment.'}` });
+        const content = `❌ ${error.userMessage || 'Could not create your ticket. Please try again in a moment.'}`;
+        if (replyTo.deferred || replyTo.replied) await replyTo.editReply({ content }).catch(() => {});
+        else await replyTo.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
     } finally {
         // Reset the dropdown so the same option can be picked again later.
         await interaction.message.edit({ components: interaction.message.components }).catch(() => {});
@@ -281,6 +352,7 @@ function editorRows(session) {
         ),
         new ActionRowBuilder().addComponents(
             btn('preview', 'Preview Panel', ButtonStyle.Secondary),
+            btn('questions', 'Ticket Questions', ButtonStyle.Primary),
             btn('publish', 'Save & Publish', ButtonStyle.Success),
             btn('close', 'Close', ButtonStyle.Danger),
         ),
@@ -302,7 +374,8 @@ function renderEditor(session) {
         `**Title** › ${e.title ? code(e.title, 40) : '`Not set`'}`,
         `**Description** › ${e.description ? `${e.description.length} character(s)` : '`Not set`'}`,
         `**Color** › ${e.color ? code(e.color, 8) : '`Default`'} · **Footer** › ${e.footer ? code(e.footer, 30) : '`Not set`'}`,
-        `**Small image** › ${e.thumbnail ? '✅ Set' : '`Not set`'} · **Large image** › ${e.image ? '✅ Set' : '`Not set`'}`,
+        `**Small image** › ${e.thumbnail || e.thumbnailFile ? '✅ Set' : '`Not set`'} · **Large image** › ${e.image || e.imageFile ? '✅ Set' : '`Not set`'}`,
+        `**Forms** › ${d.options.filter((o) => o.questions?.length).length} of ${d.options.length} ticket type(s) ask questions`,
         `**Dropdown** › ${d.options.length ? `${d.options.length} ticket type(s) · ${code(d.placeholder, 40)}` : '`No options, so the old Create Ticket button is used`'}`,
     ];
     const notes = [...problems.map((p) => `⛔ ${p}`), ...warnings.slice(0, 4).map((w) => `⚠️ ${w}`)];
@@ -311,14 +384,14 @@ function renderEditor(session) {
 
     const preview = embedEmpty(e)
         ? new EmbedBuilder().setColor(infoColor()).setDescription('*(Empty embed: use Edit Text or Images)*')
-        : buildPanelEmbed(e, session.ctx);
+        : buildPanelEmbed(e, session.ctx, 0);
     const panel = new EmbedBuilder()
         .setTitle('Ticket Panel Editor')
         .setDescription(trunc(text, 4000))
         .setColor(infoColor())
         .setFooter({ text: 'Nothing is saved until you press Save & Publish · closes after 14 min of inactivity' });
 
-    return { content: '', embeds: [preview, panel], components: editorRows(session), allowedMentions: { parse: [] } };
+    return { content: '', embeds: [preview, panel], files: embedEmpty(e) ? [] : embedFiles(e, 0), attachments: [], components: editorRows(session), allowedMentions: { parse: [] } };
 }
 
 // --- modals ---------------------------------------------------------------
@@ -331,6 +404,7 @@ function textLabel(id, label, { value, max, style = TextInputStyle.Short, requir
     if (description) l.setDescription(description.slice(0, 100));
     return l;
 }
+const fileLabel = (id, label) => new LabelBuilder().setLabel(label).setFileUploadComponent(new FileUploadBuilder().setCustomId(id).setRequired(false));
 const EMOJI_HINT = 'Paste emojis, or type :name: for server emojis';
 
 const MODALS = {
@@ -346,8 +420,20 @@ const MODALS = {
     images: (s) => {
         const e = s.design.embeds[s.active];
         return new ModalBuilder().setTitle(`Images (embed ${s.active + 1})`).addLabelComponents(
-            textLabel('thumbnail', 'Small image URL (top right)', { value: e.thumbnail, max: 1000, placeholder: 'https://example.com/logo.png', description: 'Blank = remove' }),
-            textLabel('image', 'Large image / banner URL', { value: e.image, max: 1000, placeholder: 'https://example.com/banner.png', description: 'Shown full width at the bottom. Blank = remove' }),
+            textLabel('thumbnail', 'Small image link (top right)', { value: e.thumbnailFile ? KEEP_MARK : e.thumbnail, max: 1000, placeholder: 'https://example.com/logo.png', description: 'Blank = remove' }),
+            fileLabel('thumbnail_file', 'Or upload the small image'),
+            textLabel('image', 'Large image / banner link', { value: e.imageFile ? KEEP_MARK : e.image, max: 1000, placeholder: 'https://example.com/banner.png', description: 'Shown full width at the bottom. Blank = remove' }),
+            fileLabel('image_file', 'Or upload the large image'),
+        );
+    },
+    questions: (s, optId) => {
+        const o = s.design.options.find((x) => x.id === optId);
+        return new ModalBuilder().setTitle(trunc(`Questions: ${o?.label ?? ''}`, 45)).addLabelComponents(
+            textLabel('questions', 'One question per line (max 5)', {
+                value: questionsToText(o?.questions), max: 1000, style: TextInputStyle.Paragraph,
+                placeholder: 'Why do you want to join? | long\nHow old are you? | optional',
+                description: 'Add | long for a big box, | optional to make it optional',
+            }),
         );
     },
     placeholder: (s) =>
@@ -360,6 +446,7 @@ const MODALS = {
             textLabel('label', 'Name', { value: o?.label, max: 100, required: true, placeholder: 'General Support' }),
             textLabel('description', 'Description (optional)', { value: o?.description, max: 100, placeholder: 'Ask a question or get help' }),
             textLabel('emoji', 'Emoji (optional)', { value: o?.emoji, max: 100, placeholder: '🎫 or :your_emoji:', description: 'Paste an emoji, or type :name: for a server emoji' }),
+            textLabel('channelName', 'Ticket channel name (optional)', { value: o?.channelName, max: 60, placeholder: 'joinpv-{number}', description: '{number} = 01, 02, 03... for this type. {user} = their name' }),
         );
         if (o) {
             modal.addLabelComponents(
@@ -385,6 +472,15 @@ const readText = (m, id) => {
 const readRadio = (m, id) => {
     try {
         return m.fields.getRadioGroup(id) ?? null;
+    } catch {
+        return null;
+    }
+};
+
+const readFile = (m, id) => {
+    try {
+        const found = m.fields.getUploadedFiles(id);
+        return found ? [...found.values()][0] ?? null : null;
     } catch {
         return null;
     }
@@ -437,7 +533,7 @@ async function publish(session, i) {
         // Edit the existing panel when it is in the same channel, otherwise post a new one.
         if (config.ticketPanelMessageId && config.ticketPanelChannelId === channel.id) {
             const old = await channel.messages.fetch(config.ticketPanelMessageId).catch(() => null);
-            if (old) message = await old.edit(payload);
+            if (old) message = await old.edit({ ...payload, attachments: [] });
         }
         if (!message) message = await channel.send(payload);
     } catch (error) {
@@ -509,14 +605,30 @@ async function handleAction(session, i, action) {
         case 'images': {
             const m = await promptModal(session, i, 'images');
             if (!m) return;
-            const thumb = readText(m, 'thumbnail');
-            const image = readText(m, 'image');
             const bad = [];
-            if (thumb && !isValidUrl(thumb)) bad.push('small image');
-            else e.thumbnail = thumb || null;
-            if (image && !isValidUrl(image)) bad.push('large image');
-            else e.image = image || null;
-            session.status = bad.length ? `⚠️ The ${bad.join(' and ')} link isn't a valid https:// link (kept the previous one)` : '✅ Images updated';
+            for (const [name, urlKey, fileKey, urlField, fileField] of [
+                ['small image', 'thumbnail', 'thumbnailFile', 'thumbnail', 'thumbnail_file'],
+                ['large image', 'image', 'imageFile', 'image', 'image_file'],
+            ]) {
+                const text = readText(m, urlField);
+                const file = readFile(m, fileField);
+                if (file) {
+                    try {
+                        e[fileKey] = await downloadUpload(file);
+                        e[urlKey] = null;
+                    } catch (error) {
+                        bad.push(`${name}: ${error.message}`);
+                    }
+                } else if (text === KEEP_MARK) {
+                    // keep the uploaded one
+                } else if (text) {
+                    if (isValidUrl(text)) { e[urlKey] = text; e[fileKey] = null; } else bad.push(`${name}: not a valid https:// link`);
+                } else {
+                    e[urlKey] = null;
+                    e[fileKey] = null;
+                }
+            }
+            session.status = bad.length ? `⚠️ ${bad.join('; ')} (kept the previous one)` : '✅ Images updated';
             return m.update(renderEditor(session));
         }
 
@@ -542,12 +654,44 @@ async function handleAction(session, i, action) {
             option.label = readText(m, 'label') || 'Support';
             option.description = readText(m, 'description') || null;
             option.emoji = readText(m, 'emoji') || null;
+            option.channelName = readText(m, 'channelName') || null;
+            option.questions = option.questions ?? [];
             if (!existing) d.options.push(option);
             const { warning } = parseOptionEmoji(option.emoji, session.ctx);
             session.status = warning
                 ? `⚠️ Saved, but ${warning}. The option will show without an emoji`
                 : `✅ ${existing ? 'Updated' : 'Added'} "${trunc(option.label, 40)}"`;
             return m.update(renderEditor(session));
+        }
+
+        case 'questions': {
+            if (!d.options.length) return i.reply({ content: 'Add a ticket type to the dropdown first.', flags: MessageFlags.Ephemeral });
+            const pick = new StringSelectMenuBuilder()
+                .setCustomId(`${PREFIX}:${session.sid}:qpick`)
+                .setPlaceholder('Which ticket type gets the questions?')
+                .addOptions(d.options.slice(0, MAX_OPTIONS).map((o) => new StringSelectMenuOptionBuilder()
+                    .setLabel(trunc(o.label, 100))
+                    .setDescription(o.questions?.length ? `${o.questions.length} question(s)` : 'No questions yet')
+                    .setValue(o.id)));
+            const reply = await i.reply({
+                content: 'Pick a ticket type. When someone opens that type, they fill in a form first, and their answers are posted in the ticket.',
+                components: [new ActionRowBuilder().addComponents(pick)],
+                flags: MessageFlags.Ephemeral,
+                fetchReply: true,
+            });
+            const chosen = await reply.awaitMessageComponent({ time: 120_000, filter: (x) => x.user.id === session.userId }).catch(() => null);
+            if (!chosen) return;
+            const option = d.options.find((o) => o.id === chosen.values[0]);
+            if (!option) return chosen.update({ content: 'That ticket type no longer exists.', components: [] });
+            const m = await promptModal(session, chosen, 'questions', option.id);
+            if (!m) return;
+            const parsed = parseQuestions(readText(m, 'questions'));
+            option.questions = parsed.questions;
+            session.status = parsed.questions.length
+                ? `✅ "${trunc(option.label, 40)}" now asks ${parsed.questions.length} question(s)${parsed.notes.length ? ` (${parsed.notes.join('; ')})` : ''}`
+                : `✅ "${trunc(option.label, 40)}" has no questions, so it opens a ticket straight away`;
+            await m.update({ content: session.status, components: [] }).catch(() => {});
+            return session.root?.editReply(renderEditor(session)).catch(() => {});
         }
 
         case 'preview': {
@@ -595,6 +739,7 @@ export async function openTicketPanelEditor(interaction, client) {
         ctx: rememberCtx(await createEmojiContext(client, interaction.guild), client, interaction.guild),
         status: config.ticketPanel ? null : 'ℹ️ Started from a default design. Your current panel is only replaced when you press **Save & Publish**',
         lastInteraction: interaction,
+        root: interaction,
     };
 
     const key = `${session.guildId}:${session.userId}`;

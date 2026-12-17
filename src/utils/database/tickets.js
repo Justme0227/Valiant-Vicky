@@ -175,3 +175,14 @@ export async function getGuildTicketStats(guildId) {
         };
     }
 }
+
+/** A separate counter for each ticket type, so channels can be joinpv-01, joinpv-02 ... */
+export async function incrementTypeTicketCounter(guildId, typeId) {
+    if (!db.initialized) {
+        await db.initialize();
+    }
+    const key = `ticketTypeCounter:${guildId}:${typeId}`;
+    const next = ((await db.get(key)) || 0) + 1;
+    await db.set(key, next);
+    return next.toString().padStart(2, '0');
+}

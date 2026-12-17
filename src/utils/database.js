@@ -57,6 +57,7 @@ export {
     deleteTicketData,
     getTicketCounter,
     incrementTicketCounter,
+    incrementTypeTicketCounter,
     getGuildTicketStats,
 } from './database/tickets.js';
 
