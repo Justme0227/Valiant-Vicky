@@ -98,6 +98,14 @@ function normaliseUser(raw) {
         workDay: data?.workDay && typeof data.workDay === 'object' ? { earned: Number(data.workDay.earned) || 0, start: Number(data.workDay.start) || 0 } : { earned: 0, start: 0 }, // coins earned from /work in the current 24h window
         triviaDay: data?.triviaDay && typeof data.triviaDay === 'object' ? { earned: Number(data.triviaDay.earned) || 0, start: Number(data.triviaDay.start) || 0 } : { earned: 0, start: 0 }, // coins earned from trivia in the current 24h window
         roles: Array.isArray(data?.roles) ? data.roles : [],
+        chess: {
+            elo: Math.max(100, Math.trunc(Number(data?.chess?.elo) || 1000)), // chess rating (Elo), everyone starts at 1000
+            games: Number(data?.chess?.games) || 0,
+            wins: Number(data?.chess?.wins) || 0,
+            losses: Number(data?.chess?.losses) || 0,
+            draws: Number(data?.chess?.draws) || 0,
+            peak: Math.trunc(Number(data?.chess?.peak) || 1000),
+        },
         stats: {
             flipsWon: stats.flipsWon || 0,
             flipsLost: stats.flipsLost || 0,

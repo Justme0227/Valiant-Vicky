@@ -23,7 +23,7 @@ const HELP_CHANNEL_ID = '1579354750313431131';
 // An emoji for each command. Anything not listed uses its category's icon.
 const COMMAND_EMOJI = {
     commands: '🎛️', configwizard: '🧙', help: '📖', ping: '🏓', stats: '📊', support: '💬', uptime: '⏱️',
-    coinflip: '🎲', coins: '🪙', daily: '🎁', work: '⚒️', mines: '💣', blackjack: '🃏', slots: '🎰', pay: '🤝', rolegroups: '🧩', rolegroupsync: '🔄', duel: '⚔️', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
+    coinflip: '🎲', coins: '🪙', daily: '🎁', work: '⚒️', mines: '💣', blackjack: '🃏', slots: '🎰', pay: '🤝', rolegroups: '🧩', rolegroupsync: '🔄', chess: '♟️', duel: '⚔️', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
     count: '🔢', fight: '⚔️', roll: '🎰',
     gcreate: '🎁', giveawaystyle: '🎨', gdelete: '🗑️', gend: '🏁', greroll: '🔄',
     jointocreate: '🔊',
@@ -182,7 +182,7 @@ function categoryCard(guild, key, list, rows) {
             '`?cf <amount> <h/t>` · coinflip   `?trivia` · `?memory`',
             '`?mines` · `?bj` · `?slots <amount>` · games   `?stats` · gambling stats',
             '`?pay @user <amount>` (`?give`) · give coins',
-            '`?duel @user <amount> [rps/dice/draw/horse] [rounds]`',
+            '`?duel @user <amount> [rps/dice/draw/horse/chess] [rounds]`',
             '`?shop` · `?inv` · `?nick <name>`',
         ].join('\n'),
         [

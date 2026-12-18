@@ -6,6 +6,8 @@ import {
     SlashCommandBuilder,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
+import { playChess } from '../../utils/chessDuel.js';
+import { recordChessResult } from '../../utils/chessElo.js';
 import {
     COIN,
     COLORS,
@@ -34,6 +36,7 @@ const GAMES = {
     dice: { name: 'Dice Roll', emoji: '🎲' },
     draw: { name: 'Quick Draw', emoji: '🔫' },
     horse: { name: 'Horse Race', emoji: '🏇' },
+    chess: { name: 'Chess', emoji: '♟️' },
 };
 const HORSES = [
     { name: 'Red Comet', color: '🟥' },
@@ -86,6 +89,7 @@ export default {
                 { name: 'Dice Roll (highest roll wins)', value: 'dice' },
                 { name: 'Quick Draw (fastest click wins)', value: 'draw' },
                 { name: 'Horse Race (pick a horse, best finish wins)', value: 'horse' },
+                { name: 'Chess (one full game, has Elo ratings)', value: 'chess' },
             ))
         .addIntegerOption((o) => o
             .setName('rounds')
@@ -130,6 +134,7 @@ export default {
                 rps: 'Both players secretly pick rock, paper or scissors.',
                 dice: 'Both players roll 1-100. The highest roll wins the round.',
                 draw: 'Wait for **DRAW!** to appear, then click it first.',
+                chess: 'A full game of chess with a rated Elo score. The winner takes the pot, a draw returns the bets. New to chess? Use `/chess guide`.',
                 horse: 'Each player picks a different horse, then they race! Whoever\'s horse finishes ahead wins the round.',
             }[gameKey];
 
@@ -158,7 +163,7 @@ export default {
                 color: COLORS.info,
                 fields: [
                     { name: '🎮 Game', value: `${game.emoji} ${game.name}`, inline: true },
-                    { name: '🔢 Rounds', value: `Best of **${rounds}** (first to **${needed}**)`, inline: true },
+                    { name: '🔢 Rounds', value: gameKey === 'chess' ? 'One game (5 min per move)' : `Best of **${rounds}** (first to **${needed}**)`, inline: true },
                     { name: '💰 Bet', value: `${COIN} **${fmt(bet)}** each\nWinner takes ${COIN} **${fmt(pot)}**`, inline: true },
                     { name: '⏱️ Time', value: `${B}, press **Accept** within **${CHALLENGE_MS / 1000}s** to agree to these terms.`, inline: false },
                 ],
@@ -208,6 +213,38 @@ export default {
             }
 
             rescue = async () => { await refund(A.id); await refund(B.id); };
+
+            // ---------------------------------------------------------------- chess is one long game, not rounds
+            if (gameKey === 'chess') {
+                await playChess({
+                    client, guildId, message, A, B, bet, pot, noPing, coin: COIN,
+                    finish: async (end) => {
+                        rescue = null; // from here on the bets are paid out or returned by this code
+                        if (end.cancel) {
+                            await refund(A.id); await refund(B.id);
+                            return ['💰 Both bets were returned.'];
+                        }
+                        const lines = [];
+                        if (end.winnerId) {
+                            const loser = end.winnerId === A.id ? B.id : A.id;
+                            const won = await updateUser(client, guildId, end.winnerId, (d) => { d.coins += pot; trackGamble(d, bet, bet); });
+                            await updateUser(client, guildId, loser, (d) => { trackGamble(d, bet, -bet); });
+                            lines.push(`🎉 <@${end.winnerId}> takes ${COIN} **${fmt(pot)}** coins! (balance ${COIN} **${fmt(won.data.coins)}**)`);
+                        } else {
+                            await refund(A.id); await refund(B.id);
+                            lines.push('💰 Both bets were returned.');
+                        }
+                        const score = end.winnerId === end.whiteId ? 1 : end.winnerId === end.blackId ? 0 : 0.5;
+                        const elo = await recordChessResult(client, guildId, end.whiteId, end.blackId, score).catch((error) => { logger.error('[Chess] Elo update failed:', error); return null; });
+                        if (elo) {
+                            const sign = (n) => (n >= 0 ? `+${n}` : `${n}`);
+                            lines.push(`📈 ⚪ <@${end.whiteId}>: **${elo.white.before} → ${elo.white.after}** (${sign(elo.white.delta)})\n📈 ⚫ <@${end.blackId}>: **${elo.black.before} → ${elo.black.after}** (${sign(elo.black.delta)})`);
+                        }
+                        return lines;
+                    },
+                });
+                return;
+            }
 
             // ---------------------------------------------------------------- rounds
             let roundNo = 1;
