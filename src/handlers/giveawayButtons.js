@@ -57,6 +57,10 @@ export const giveawayJoinHandler = {
                 const participants = giveaway.participants || [];
                 const userId = interaction.user.id;
 
+                if ((giveaway.blacklist ?? []).includes(userId)) {
+                    return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You are not allowed to enter this giveaway.' });
+                }
+
                 if (participants.includes(userId)) {
                     return replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'You have already entered this giveaway! 🎉' });
                 }
