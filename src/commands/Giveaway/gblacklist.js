@@ -3,6 +3,15 @@ import { getGuildGiveaways } from '../../utils/giveaways.js';
 import { updateGiveaway } from '../../services/giveawayService.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
 
+async function refresh(interaction, g, id) {
+    try {
+        const { createGiveawayEmbed, createGiveawayButtons } = await import('../../services/giveawayService.js');
+        const ch = await interaction.guild.channels.fetch(g.channelId).catch(() => null);
+        const msg = await ch?.messages?.fetch(id).catch(() => null);
+        if (msg && !(g.ended || g.isEnded)) await msg.edit({ embeds: [createGiveawayEmbed(g, 'active')], components: [createGiveawayButtons(false, g)] });
+    } catch { /* cosmetic only */ }
+}
+
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 export default {
@@ -57,13 +66,7 @@ export default {
                 note = had ? ' They were also removed from the entries.' : '';
             });
             if (!out) return interaction.reply({ content: 'That giveaway no longer exists.', flags: ephemeral });
-            // refresh the entry count on the giveaway message
-            try {
-                const { createGiveawayEmbed, createGiveawayButtons } = await import('../../services/giveawayService.js');
-                const ch = await interaction.guild.channels.fetch(out.channelId).catch(() => null);
-                const msg = await ch?.messages?.fetch(id).catch(() => null);
-                if (msg && !(out.ended || out.isEnded)) await msg.edit({ embeds: [createGiveawayEmbed(out, 'active')], components: [createGiveawayButtons(false, out)] });
-            } catch { /* cosmetic only */ }
+            await refresh(interaction, out, id);
             return interaction.reply({ content: `🚫 ${user} can no longer enter **${clip(name, 100)}**.${note} Other giveaways are not affected.`, flags: ephemeral, allowedMentions: { parse: [] } });
         }
 
@@ -73,6 +76,7 @@ export default {
         });
         if (!out) return interaction.reply({ content: 'That giveaway no longer exists.', flags: ephemeral });
         if (note === 'none') return interaction.reply({ content: `${user} was not blacklisted from that giveaway.`, flags: ephemeral, allowedMentions: { parse: [] } });
+        await refresh(interaction, out, id);
         return interaction.reply({ content: `✅ ${user} can enter **${clip(name, 100)}** again.`, flags: ephemeral, allowedMentions: { parse: [] } });
     },
 };

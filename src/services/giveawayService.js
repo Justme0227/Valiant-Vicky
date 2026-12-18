@@ -135,6 +135,18 @@ export function validateWinnerCount(winnerCount) {
 }
 
 export function createGiveawayEmbed(giveaway, status, winners = []) {
+    const embed = baseGiveawayEmbed(giveaway, status, winners);
+    const ids = giveaway?.blacklist ?? [];
+    if (ids.length) {
+        const block = `-# Blacklisted\n${ids.slice(0, 15).map((id) => `* <@${id}>`).join('\n')}${ids.length > 15 ? `\n* …and ${ids.length - 15} more` : ''}`;
+        const data = embed.data ?? {};
+        const desc = data.description ? `${data.description}\n\n${block}` : block;
+        embed.setDescription(desc.slice(0, 4096));
+    }
+    return embed;
+}
+
+function baseGiveawayEmbed(giveaway, status, winners = []) {
     try {
         if (giveaway.look) return renderGiveawayEmbed(giveaway, status, winners);
         const statusEmoji = status === 'ended' ? '🎉' : status === 'reroll' ? '🔄' : '🎉';
