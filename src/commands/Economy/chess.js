@@ -44,7 +44,6 @@ export default {
                 return await interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
             }
 
-            await interaction.deferReply();
             const rows = await getChessLeaderboard(interaction.client, interaction.guildId);
             const medals = ['🥇', '🥈', '🥉'];
             const lines = rows.slice(0, 15).map((r, n) => `${medals[n] ?? `\`${String(n + 1).padStart(2, '0')}\``} <@${r.userId}> · **${r.elo}** · ${r.wins}W ${r.losses}L ${r.draws}D`);
@@ -52,7 +51,7 @@ export default {
                 .setColor(GOLD)
                 .setTitle('♟️ Chess leaderboard')
                 .setDescription(lines.length ? lines.join('\n') : 'Nobody has played a rated game yet. Start one with `/duel game: Chess`!');
-            return await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+            return await interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
         } catch (error) {
             logger.error('[Chess] /chess failed:', error);
             const payload = { content: '❌ Something went wrong. Please try again.', flags: MessageFlags.Ephemeral };

@@ -13,6 +13,7 @@ import workCommand from '../commands/Economy/work.js';
 import slotsCommand from '../commands/Economy/slots.js';
 import payCommand from '../commands/Economy/pay.js';
 import duelCommand from '../commands/Economy/duel.js';
+import chessCommand from '../commands/Economy/chess.js';
 import shopCommand from '../commands/Economy/shop.js';
 import inventoryCommand from '../commands/Economy/inventory.js';
 import helpCommand from '../commands/Core/help.js';
@@ -62,6 +63,7 @@ function buildEcoCard() {
         .addTextDisplayComponents(text([
             '### ⚔️ With other players',
             '`?duel @user <amount> [rps/dice/draw/horse/chess] [rounds]` · duel for coins',
+            '`?chess` · chess commands, guide and Elo ratings',
             '`?pay @user <amount>` · give coins (`?give` works too)',
         ].join('\n')))
         .addSeparatorComponents(sep())
@@ -73,6 +75,48 @@ function buildEcoCard() {
         .addSeparatorComponents(sep())
         .addTextDisplayComponents(text('-# Amounts can be a number, `2k`, `half` or `all` · `?help` shows every bot command'));
 }
+
+/** The `?chess` card: how to play, ratings and the shortcuts. */
+function buildChessCard() {
+    const text = (content) => new TextDisplayBuilder().setContent(content);
+    const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
+
+    return new ContainerBuilder()
+        .setAccentColor(0xf1c40f)
+        .addTextDisplayComponents(text([
+            '# ♟️ Chess',
+            'Play full games of chess against other members for coins, with an **Elo rating**. Every command also works as a `/slash` command.',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### ⚔️ Start a game',
+            '`?duel @user <amount> chess` · challenge someone (winner takes the pot, a draw returns the bets)',
+            '`/duel user:@user amount:<amount> game:Chess` · the same as a slash command',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 📖 Learn',
+            '`?chess guide` · a short guide that teaches chess from zero',
+            'During a game press **Guide** under the board for the same help.',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 📈 Ratings',
+            '`?chess rating [@user]` · Elo, rank and win/loss record',
+            '`?chess lb` · the best players in this server',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text([
+            '### 🕹️ In a game',
+            '1️⃣ Pick a piece in the first menu · 2️⃣ pick its square in the second menu',
+            '⌨️ **Type a move** (like `e2e4` or `Nf3`) · 🤝 **Offer draw** · 🏳️ **Resign** (press twice)',
+            '⏱️ 5 minutes per move',
+        ].join('\n')))
+        .addSeparatorComponents(sep())
+        .addTextDisplayComponents(text('-# Everyone starts at 1000 Elo · `?eco` shows the economy shortcuts'));
+}
+
+const CHESS_SUBS = { guide: 'guide', learn: 'guide', howto: 'guide', tutorial: 'guide', rating: 'rating', elo: 'rating', rank: 'rating', stats: 'rating', profile: 'rating', lb: 'leaderboard', top: 'leaderboard', leaderboard: 'leaderboard' };
 
 const idFromMention = (text) => text?.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,22}$/.test(text ?? '') ? text : null);
 
@@ -140,6 +184,14 @@ const ROUTES = {
     shop: { command: shopCommand, build: async () => ({ sub: 'view' }) },
     inv: { command: inventoryCommand, build: async () => ({}) },
     help: { command: helpCommand, build: async () => ({}) },
+    chess: {
+        command: chessCommand,
+        build: async (a, ctx) => {
+            const sub = CHESS_SUBS[a[0]?.toLowerCase()] ?? 'rating';
+            const userWord = a.find((w) => idFromMention(w));
+            return { sub, user: await ctx.user(userWord) };
+        },
+    },
     nick: {
         command: shopCommand,
         build: async (a) => ({ sub: 'nickname', name: a.join(' ') || '', _needs: ['name'] }),
@@ -169,6 +221,7 @@ const ALIASES = {
     bj: 'bj', blackjack: 'bj',
     slots: 'slots', slot: 'slots', spin: 'slots',
     duel: 'duel', fight: 'duel', challenge: 'duel',
+    chess: 'chess', elo: 'chess',
     pay: 'pay', give: 'pay', send: 'pay', transfer: 'pay',
     stats: 'stats', gamblingstats: 'stats', gstats: 'stats',
     shop: 'shop', store: 'shop',
@@ -246,6 +299,10 @@ export async function handleEconomyPrefix(message, client) {
         if (word === 'eco' || word === 'economy' || word === 'coinhelp') {
             await ensureCoinEmoji(client).catch(() => {});
             await message.reply({ components: [buildEcoCard()], flags: MessageFlags.IsComponentsV2, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Coins] ?eco failed:', e));
+            return true;
+        }
+        if (word === 'chess' && (!words[1] || ['help', 'commands', 'cmds'].includes(words[1].toLowerCase()))) {
+            await message.reply({ components: [buildChessCard()], flags: MessageFlags.IsComponentsV2, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Coins] ?chess failed:', e));
             return true;
         }
         const key = ALIASES[word];
