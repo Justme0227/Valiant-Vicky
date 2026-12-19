@@ -70,7 +70,7 @@ function buildEcoCard() {
         .addSeparatorComponents(sep())
         .addTextDisplayComponents(text([
             '### 🛒 Shop',
-            '`?shop` · see what you can buy',
+            '`?shop` · see what you can buy (roles and 🎲 rolls)',
             '`?nick <new name>` · change your nickname (needs the nickname pass)',
         ].join('\n')))
         .addSeparatorComponents(sep())
@@ -236,6 +236,7 @@ function makeInteraction(message, options) {
     let sent = null;
     const strip = (payload) => {
         const { flags, withResponse, ...rest } = typeof payload === 'string' ? { content: payload } : payload;
+        if (flags && (flags & MessageFlags.IsComponentsV2)) rest.flags = MessageFlags.IsComponentsV2; // container messages need their flag
         return { rest, ephemeral: Boolean(flags) && (flags === MessageFlags.Ephemeral || (flags & MessageFlags.Ephemeral) !== 0) };
     };
     const noPing = { repliedUser: false, parse: [] };

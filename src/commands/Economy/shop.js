@@ -21,8 +21,10 @@ import {
     saveSettings,
     updateUser,
 } from '../../utils/coins.js';
+import { openRollEditor } from '../../utils/shopRollEditor.js';
+import { MAX_ROLLS, normaliseRoll, pickPrize, playSpin, rarityLine } from '../../utils/shopRolls.js';
 
-const MAX_SHOP_ROLES = 24; // a dropdown holds 25 options, one is the nickname pass
+const MAX_SHOP_ROLES = 24 - MAX_ROLLS; // a dropdown holds 25 options: nickname pass + up to 5 rolls + roles
 const IDLE_MS = 5 * 60_000;
 
 export default {
@@ -49,6 +51,9 @@ export default {
             .setDescription('Admin: take a role out of the shop')
             .addRoleOption((o) => o.setName('role').setDescription('Role to remove').setRequired(true)))
         .addSubcommand((s) => s
+            .setName('rolls')
+            .setDescription('Admin: create and edit the shop rolls (random role prizes with rarities)'))
+        .addSubcommand((s) => s
             .setName('nickprice')
             .setDescription('Admin: set the nickname pass price (0 = not for sale)')
             .addIntegerOption((o) => o.setName('price').setDescription('Price in coins').setRequired(true).setMinValue(0).setMaxValue(1_000_000_000))),
@@ -62,6 +67,10 @@ export default {
 
         try {
             // ----------------------------------------------------------- admin
+            if (sub === 'rolls') {
+                if (!isAdmin(interaction)) return interaction.reply(ephemeral('❌ You need the **Manage Server** permission for that.'));
+                return await openRollEditor(interaction);
+            }
             if (sub === 'additem' || sub === 'removeitem' || sub === 'nickprice') {
                 if (!isAdmin(interaction)) return interaction.reply(ephemeral('❌ You need the **Manage Server** permission for that.'));
                 const settings = await getSettings(client, guildId);
@@ -123,6 +132,7 @@ export default {
                     guild.members.fetch(userId),
                 ]);
 
+                const rolls = settings.rolls.map(normaliseRoll).filter((r) => r.prizes.length > 0);
                 const roleItems = settings.roles
                     .map((item) => ({ ...item, role: guild.roles.cache.get(item.roleId) }))
                     .filter((item) => item.role);
@@ -136,22 +146,34 @@ export default {
                     ? `${user.nickPass ? '✅ Owned' : `${COIN} **${fmt(settings.nickPrice)}**`}\n> Change your nickname any time with \`/shop nickname\`.`
                     : 'Not for sale right now.';
 
+                const rollLines = rolls.map((r) => `${r.emoji} **${r.name}** · ${COIN} **${fmt(r.price)}**${r.description ? `\n> ${r.description}` : ''}\n${rarityLine(r)}`);
+
                 const embed = coinEmbed({
                     title: '🛒 Shop',
                     description: `You have ${coins(user.coins)}.\nPick something from the menu below to buy it.`,
                     color: COLORS.info,
                     balance: user.coins,
                     fields: [
+                        ...(rollLines.length ? [{ name: '🎲 Rolls', value: rollLines.join('\n\n').slice(0, 1024) }] : []),
                         { name: '🎭 Roles', value: (lines.join('\n\n') || 'No roles for sale yet. Admins can add some with `/shop additem`.').slice(0, 1024) },
                         { name: '✏️ Nickname Pass', value: nickLine },
                     ],
                 });
 
-                const options = roleItems.map((item) => ({
-                    label: item.role.name.slice(0, 100),
-                    description: `${fmt(item.price)} coins${member.roles.cache.has(item.roleId) ? ' · Owned' : ''}`,
-                    value: `role:${item.roleId}`,
+                const rollOptions = rolls.map((r) => ({
+                    label: r.name.slice(0, 100),
+                    description: `${fmt(r.price)} coins · random role`,
+                    value: `roll:${r.id}`,
+                    emoji: '🎲',
                 }));
+                const options = [
+                    ...rollOptions,
+                    ...roleItems.map((item) => ({
+                        label: item.role.name.slice(0, 100),
+                        description: `${fmt(item.price)} coins${member.roles.cache.has(item.roleId) ? ' · Owned' : ''}`,
+                        value: `role:${item.roleId}`,
+                    })).slice(0, 24 - rollOptions.length),
+                ];
                 if (settings.nickPrice > 0) {
                     options.push({
                         label: 'Nickname Pass',
@@ -173,6 +195,54 @@ export default {
             const response = await interaction.reply({ ...(await buildView()), flags: MessageFlags.Ephemeral, withResponse: true });
             const message = response?.resource?.message ?? (await interaction.fetchReply());
 
+            // Buying a roll: pay, pick a role they don't own, give it, then play the (hidden) spin
+            const buyRoll = async (i, settings, rollId) => {
+                const roll = settings.rolls.map(normaliseRoll).find((r) => r.id === rollId);
+                if (!roll || !roll.prizes.length) return i.editReply('❌ That roll isn\'t in the shop anymore.');
+                const me = guild.members.me;
+                if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) return i.editReply('❌ I can\'t give roles right now. Please tell an admin (I need **Manage Roles**).');
+                const member = await guild.members.fetch(userId);
+                const assignable = (p) => {
+                    const role = guild.roles.cache.get(p.roleId);
+                    return Boolean(role) && !role.managed && role.position < me.roles.highest.position;
+                };
+
+                const picked = await updateUser(client, guildId, userId, (d) => {
+                    if (d.coins < roll.price) return { noSave: true, short: true };
+                    const owned = new Set([...d.roles, ...member.roles.cache.keys()]);
+                    const prize = pickPrize(roll, owned, assignable);
+                    if (!prize) return { noSave: true, none: true };
+                    d.coins -= roll.price;
+                    if (!d.roles.includes(prize.roleId)) d.roles.push(prize.roleId);
+                    d.rolls.total += 1;
+                    d.rolls.byRarity[prize.rarity] = (d.rolls.byRarity[prize.rarity] ?? 0) + 1;
+                    d.rolls.recent.unshift({ roleId: prize.roleId, rarity: prize.rarity, roll: roll.name, at: Date.now() });
+                    d.rolls.recent = d.rolls.recent.slice(0, 20);
+                    return { prize };
+                });
+                if (picked.short) return i.editReply(`❌ **${roll.name}** costs ${COIN} **${fmt(roll.price)}** but you only have ${COIN} **${fmt(picked.data.coins)}**.`);
+                if (picked.none) return i.editReply(`✅ You already own every role you can get from **${roll.name}**, so you were not charged.`);
+
+                const prize = picked.prize;
+                try {
+                    await member.roles.add(prize.roleId, `Won from the "${roll.name}" shop roll`);
+                } catch (error) {
+                    logger.warn(`[Coins] Could not give rolled role ${prize.roleId}: ${error.message}`);
+                    await updateUser(client, guildId, userId, (d) => {
+                        d.coins += roll.price;
+                        d.roles = d.roles.filter((r) => r !== prize.roleId);
+                        d.rolls.total = Math.max(0, d.rolls.total - 1);
+                        d.rolls.byRarity[prize.rarity] = Math.max(0, (d.rolls.byRarity[prize.rarity] ?? 1) - 1);
+                        d.rolls.recent.shift();
+                    });
+                    return i.editReply('❌ I couldn\'t give you the role, so you were **not charged**. Please tell an admin.');
+                }
+
+                const ownedAfter = new Set([...picked.data.roles, ...member.roles.cache.keys(), prize.roleId]);
+                await playSpin(i, { roll, guild, prize, balance: picked.data.coins, ownedAfter });
+                await interaction.editReply(await buildView()).catch(() => {});
+            };
+
             const collector = message.createMessageComponentCollector({
                 filter: (i) => i.customId === `shop-${sid}-buy` && i.user.id === userId,
                 idle: IDLE_MS,
@@ -187,6 +257,9 @@ export default {
                     let price;
                     let name;
                     let roleId = null;
+                    if (choice.startsWith('roll:')) {
+                        return await buyRoll(i, settings, choice.slice('roll:'.length));
+                    }
                     if (choice === 'nick') {
                         price = settings.nickPrice;
                         name = 'Nickname Pass';

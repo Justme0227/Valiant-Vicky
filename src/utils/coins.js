@@ -98,6 +98,11 @@ function normaliseUser(raw) {
         workDay: data?.workDay && typeof data.workDay === 'object' ? { earned: Number(data.workDay.earned) || 0, start: Number(data.workDay.start) || 0 } : { earned: 0, start: 0 }, // coins earned from /work in the current 24h window
         triviaDay: data?.triviaDay && typeof data.triviaDay === 'object' ? { earned: Number(data.triviaDay.earned) || 0, start: Number(data.triviaDay.start) || 0 } : { earned: 0, start: 0 }, // coins earned from trivia in the current 24h window
         roles: Array.isArray(data?.roles) ? data.roles : [],
+        rolls: {
+            total: Number(data?.rolls?.total) || 0,   // shop rolls bought
+            byRarity: data?.rolls?.byRarity && typeof data.rolls.byRarity === 'object' ? { ...data.rolls.byRarity } : {},
+            recent: Array.isArray(data?.rolls?.recent) ? data.rolls.recent.slice(0, 20) : [], // newest first: { roleId, rarity, roll, at }
+        },
         chess: {
             elo: Math.max(100, Math.trunc(Number(data?.chess?.elo) || 1000)), // chess rating (Elo), everyone starts at 1000
             games: Number(data?.chess?.games) || 0,
@@ -202,6 +207,7 @@ export async function getSettings(client, guildId) {
     return {
         nickPrice: Number.isFinite(raw?.nickPrice) ? raw.nickPrice : DEFAULT_NICK_PRICE,
         roles: Array.isArray(raw?.roles) ? raw.roles : [],
+        rolls: Array.isArray(raw?.rolls) ? raw.rolls : [], // shop rolls (see utils/shopRolls.js), up to 5
     };
 }
 
