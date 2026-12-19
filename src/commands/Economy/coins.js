@@ -27,17 +27,7 @@ export default {
             .addUserOption((o) => o.setName('user').setDescription('Whose balance to check')))
         .addSubcommand((s) => s
             .setName('leaderboard')
-            .setDescription('See the richest players in the server'))
-        .addSubcommand((s) => s
-            .setName('add')
-            .setDescription('Admin: give coins to a member')
-            .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
-            .addIntegerOption((o) => o.setName('amount').setDescription('How many coins').setRequired(true).setMinValue(1).setMaxValue(1_000_000_000)))
-        .addSubcommand((s) => s
-            .setName('remove')
-            .setDescription('Admin: take coins from a member')
-            .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
-            .addIntegerOption((o) => o.setName('amount').setDescription('How many coins').setRequired(true).setMinValue(1).setMaxValue(1_000_000_000))),
+            .setDescription('See the richest players in the server')),
 
     async execute(interaction) {
         const client = interaction.client;

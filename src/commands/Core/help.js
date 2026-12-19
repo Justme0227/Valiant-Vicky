@@ -27,7 +27,7 @@ const COMMAND_EMOJI = {
     count: '🔢', fight: '⚔️', roll: '🎰',
     gcreate: '🎁', giveawaystyle: '🎨', gdelete: '🗑️', gend: '🏁', greroll: '🔄', gblacklist: '🚫',
     jointocreate: '🔊',
-    leaderboard: '🏆', level: '⭐', levelconfig: '⚙️', leveladd: '➕', levelremove: '➖', levelset: '🎚️', rank: '🥇',
+    leaderboard: '🏆', level: '⭐', levelconfig: '⚙️', ecoadmin: '🛠️', leveladd: '➕', levelremove: '➖', levelset: '🎚️', rank: '🥇',
     logging: '📝', reactroles: '🎭', serverstats: '📈',
     claim: '🙋', close: '🔒', priority: '🚩', ticket: '🎫',
     baseconvert: '🔁', calculate: '🧮', countdown: '⏳', embedbuilder: '🧱', generatepassword: '🔑', hexcolor: '🎨',

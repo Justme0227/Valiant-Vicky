@@ -42,7 +42,7 @@ export async function ensureCoinEmoji(client) {
 }
 export const STARTING_COINS = 100;        // what a brand-new player starts with
 export const COMMAND_GAP_SECONDS = 3;     // "too fast" guard between game commands (match your channel slowmode)
-export const DEFAULT_NICK_PRICE = 500;    // price of the nickname pass (admins can change it with /shop nickprice)
+export const DEFAULT_NICK_PRICE = 500;    // price of the nickname pass (admins can change it with /ecoadmin nickprice)
 
 export const ECONOMY_CHANNEL_ID = '1582343806135836753'; // economy commands and games only work here
 

@@ -39,24 +39,7 @@ export default {
         .addSubcommand((s) => s
             .setName('nickname')
             .setDescription('Change your server nickname (needs the nickname pass from the shop)')
-            .addStringOption((o) => o.setName('name').setDescription('Your new nickname, or "reset" to remove it').setRequired(true).setMinLength(1).setMaxLength(32)))
-        .addSubcommand((s) => s
-            .setName('additem')
-            .setDescription('Admin: put a role in the shop')
-            .addRoleOption((o) => o.setName('role').setDescription('Role to sell').setRequired(true))
-            .addIntegerOption((o) => o.setName('price').setDescription('Price in coins').setRequired(true).setMinValue(1).setMaxValue(1_000_000_000))
-            .addStringOption((o) => o.setName('description').setDescription('Short text shown in the shop').setMaxLength(80)))
-        .addSubcommand((s) => s
-            .setName('removeitem')
-            .setDescription('Admin: take a role out of the shop')
-            .addRoleOption((o) => o.setName('role').setDescription('Role to remove').setRequired(true)))
-        .addSubcommand((s) => s
-            .setName('rolls')
-            .setDescription('Admin: create and edit the shop rolls (random role prizes with rarities)'))
-        .addSubcommand((s) => s
-            .setName('nickprice')
-            .setDescription('Admin: set the nickname pass price (0 = not for sale)')
-            .addIntegerOption((o) => o.setName('price').setDescription('Price in coins').setRequired(true).setMinValue(0).setMaxValue(1_000_000_000))),
+            .addStringOption((o) => o.setName('name').setDescription('Your new nickname, or "reset" to remove it').setRequired(true).setMinLength(1).setMaxLength(32))),
 
     async execute(interaction) {
         const client = interaction.client;
@@ -155,7 +138,7 @@ export default {
                     balance: user.coins,
                     fields: [
                         ...(rollLines.length ? [{ name: '🎲 Rolls', value: rollLines.join('\n\n').slice(0, 1024) }] : []),
-                        { name: '🎭 Roles', value: (lines.join('\n\n') || 'No roles for sale yet. Admins can add some with `/shop additem`.').slice(0, 1024) },
+                        { name: '🎭 Roles', value: (lines.join('\n\n') || 'No roles for sale yet. Admins can add some with `/ecoadmin additem`.').slice(0, 1024) },
                         { name: '✏️ Nickname Pass', value: nickLine },
                     ],
                 });

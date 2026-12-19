@@ -13,6 +13,8 @@ export default {
     data: new SlashCommandBuilder()
         .setName("verification")
         .setDescription("Manage the server verification system")
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDMPermission(false)
         .addSubcommand(subcommand =>
             subcommand
                 .setName("setup")
