@@ -1,7 +1,7 @@
 // xpSystem.js
 
 import { logger } from '../../utils/logger.js';
-import { getLevelingConfig, getXpForLevel, getUserLevelData, saveUserLevelData } from './leveling.js';
+import { getLevelingConfig, getXpForLevel, curveOf, getUserLevelData, saveUserLevelData } from './leveling.js';
 import { logEvent, EVENT_TYPES } from '../loggingService.js';
 import { formatLogLine } from '../../utils/logging/logEmbeds.js';
 import { Mutex } from '../../utils/mutex.js';
@@ -30,15 +30,16 @@ export const addXp = wrapServiceBoundary(async function addXp(client, guild, mem
     levelData.totalXp += xpToAdd;
     levelData.lastMessage = Date.now();
 
-    let xpNeededForNextLevel = getXpForLevel(levelData.level);
+    const { maxLevel } = curveOf(config);
+    let xpNeededForNextLevel = getXpForLevel(levelData.level, config);
     let didLevelUp = false;
     const initialLevel = levelData.level;
 
-    while (levelData.xp >= xpNeededForNextLevel && levelData.level < 1000) {
+    while (levelData.level < maxLevel && levelData.xp >= xpNeededForNextLevel) {
       levelData.xp -= xpNeededForNextLevel;
       levelData.level += 1;
       didLevelUp = true;
-      xpNeededForNextLevel = getXpForLevel(levelData.level);
+      xpNeededForNextLevel = getXpForLevel(levelData.level, config);
 
       logger.info(`🎉 ${member.user.tag} leveled up to level ${levelData.level} in ${guild.name}`);
 
@@ -46,6 +47,8 @@ export const addXp = wrapServiceBoundary(async function addXp(client, guild, mem
         await awardRoleReward(guild, member, config.roleRewards[levelData.level], levelData.level);
       }
     }
+
+    if (levelData.level >= maxLevel) levelData.xp = 0; // nothing left to earn at the top
 
     if (didLevelUp) {
       if (config.announceLevelUp) {
@@ -79,7 +82,7 @@ export const addXp = wrapServiceBoundary(async function addXp(client, guild, mem
       level: levelData.level,
       xp: levelData.xp,
       totalXp: levelData.totalXp,
-      xpNeeded: getXpForLevel(levelData.level + 1),
+      xpNeeded: getXpForLevel(levelData.level, config),
       leveledUp: didLevelUp,
     };
   });
@@ -129,7 +132,8 @@ async function sendLevelUpAnnouncement(guild, member, levelData, config) {
       .replace(/{user}/g, member.toString())
       .replace(/{level}/g, levelData.level)
       .replace(/{xp}/g, levelData.xp)
-      .replace(/{xpNeeded}/g, getXpForLevel(levelData.level + 1));
+      .replace(/{xpNeeded}/g, getXpForLevel(levelData.level, config))
+      .replace(/{max}/g, curveOf(config).maxLevel);
 
     await levelUpChannel.send(message).catch(error => {
       logger.error(`Failed to send level up message in channel ${levelUpChannel.id}:`, error);

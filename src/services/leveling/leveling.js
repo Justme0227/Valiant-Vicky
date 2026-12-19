@@ -12,7 +12,19 @@ const XP_MULTIPLIER = 1.5;
 const MAX_LEVEL = 1000;
 const MIN_LEVEL = 0;
 
-export function getXpForLevel(level) {
+export const DEFAULT_CURVE = { maxLevel: 60, baseXp: 50, xpGrowth: 1.07 };
+
+/** Reads the XP curve from a leveling config (or a plain curve object). Missing values use the defaults. */
+export function curveOf(cfg) {
+  const maxLevel = Math.min(MAX_LEVEL, Math.max(1, Math.floor(Number(cfg?.maxLevel) || DEFAULT_CURVE.maxLevel)));
+  const baseXp = Math.max(1, Math.floor(Number(cfg?.baseXp) || DEFAULT_CURVE.baseXp));
+  const g = Number(cfg?.xpGrowth);
+  const xpGrowth = Number.isFinite(g) && g >= 1 && g <= 2 ? g : DEFAULT_CURVE.xpGrowth;
+  return { maxLevel, baseXp, xpGrowth };
+}
+
+/** XP needed to go from `level` to `level + 1` (level 0 -> 1 costs baseXp, then it grows every level). 0 at the max level. */
+export function getXpForLevel(level, cfg) {
   if (!Number.isInteger(level) || level < 0 || level > MAX_LEVEL) {
     throw new TitanBotError(
       `Invalid level: ${level}. Must be between ${MIN_LEVEL} and ${MAX_LEVEL}`,
@@ -20,10 +32,12 @@ export function getXpForLevel(level) {
       'The level must be a valid number.'
     );
   }
-  return 5 * Math.pow(level, 2) + 50 * level + 50;
+  const c = curveOf(cfg);
+  if (level >= c.maxLevel) return 0;
+  return Math.max(1, Math.round(c.baseXp * Math.pow(c.xpGrowth, level)));
 }
 
-export function getLevelFromXp(xp) {
+export function getLevelFromXp(xp, cfg) {
   if (!Number.isInteger(xp) || xp < 0) {
     throw new TitanBotError(
       `Invalid XP: ${xp}`,
@@ -31,27 +45,22 @@ export function getLevelFromXp(xp) {
       'XP must be a non-negative number.'
     );
   }
-
+  const c = curveOf(cfg);
   let level = 0;
-  let xpNeeded = 0;
-  
-  while (xp >= getXpForLevel(level) && level < MAX_LEVEL) {
-    xpNeeded = getXpForLevel(level);
-    xp -= xpNeeded;
+  while (level < c.maxLevel) {
+    const need = getXpForLevel(level, c);
+    if (xp < need) break;
+    xp -= need;
     level++;
   }
-  
-  return {
-    level: Math.min(level, MAX_LEVEL),
-    currentXp: xp,
-    xpNeeded: getXpForLevel(Math.min(level, MAX_LEVEL))
-  };
+  return { level, currentXp: level >= c.maxLevel ? 0 : xp, xpNeeded: getXpForLevel(level, c) };
 }
 
-export function calculateTotalXp(level, currentXp = 0) {
+export function calculateTotalXp(level, currentXp = 0, cfg) {
+  const c = curveOf(cfg);
   let total = currentXp;
-  for (let i = 0; i < level; i++) {
-    total += getXpForLevel(i);
+  for (let i = 0; i < Math.min(level, c.maxLevel); i++) {
+    total += getXpForLevel(i, c);
   }
   return total;
 }
@@ -161,7 +170,10 @@ export async function getLevelingConfig(client, guildId) {
       blacklistedUsers: [],
       roleRewards: {},
       announceLevelUp: true,
-      xpMultiplier: 1
+      xpMultiplier: 1,
+      maxLevel: 60,
+      baseXp: 50,
+      xpGrowth: 1.07
     };
   } catch (error) {
     logger.error(`Error getting leveling config for guild ${guildId}:`, error);
@@ -176,7 +188,10 @@ export async function getLevelingConfig(client, guildId) {
       blacklistedUsers: [],
       roleRewards: {},
       announceLevelUp: true,
-      xpMultiplier: 1
+      xpMultiplier: 1,
+      maxLevel: 60,
+      baseXp: 50,
+      xpGrowth: 1.07
     };
   }
 }
@@ -322,16 +337,17 @@ export async function addLevels(client, guildId, userId, levels) {
     const userData = await getUserLevelData(client, guildId, userId);
     const newLevel = userData.level + levels;
 
-    if (newLevel > MAX_LEVEL) {
+    const topLevel = curveOf(levelingConfig).maxLevel;
+    if (newLevel > topLevel) {
       throw new TitanBotError(
-        `Level ${newLevel} exceeds maximum level ${MAX_LEVEL}`,
+        `Level ${newLevel} exceeds maximum level ${topLevel}`,
         ErrorTypes.VALIDATION,
-        `Maximum level is ${MAX_LEVEL}.`
+        `Maximum level on this server is ${topLevel}.`
       );
     }
 
     const newXp = 0;
-    const newTotalXp = calculateTotalXp(newLevel, newXp);
+    const newTotalXp = calculateTotalXp(newLevel, newXp, levelingConfig);
 
     userData.level = newLevel;
     userData.xp = newXp;
@@ -375,7 +391,7 @@ export async function removeLevels(client, guildId, userId, levels) {
     const newLevel = Math.max(MIN_LEVEL, userData.level - levels);
 
     const newXp = 0;
-    const newTotalXp = calculateTotalXp(newLevel, newXp);
+    const newTotalXp = calculateTotalXp(newLevel, newXp, levelingConfig);
 
     userData.level = newLevel;
     userData.xp = newXp;
@@ -407,18 +423,19 @@ export async function setUserLevel(client, guildId, userId, level) {
       );
     }
 
-    if (!Number.isInteger(level) || level < MIN_LEVEL || level > MAX_LEVEL) {
+    const topLevel = curveOf(levelingConfig).maxLevel;
+    if (!Number.isInteger(level) || level < MIN_LEVEL || level > topLevel) {
       throw new TitanBotError(
         `Invalid level: ${level}`,
         ErrorTypes.VALIDATION,
-        `Level must be between ${MIN_LEVEL} and ${MAX_LEVEL}.`
+        `Level must be between ${MIN_LEVEL} and ${topLevel}.`
       );
     }
 
     const userData = await getUserLevelData(client, guildId, userId);
     
     const newXp = 0;
-    const newTotalXp = calculateTotalXp(level, newXp);
+    const newTotalXp = calculateTotalXp(level, newXp, levelingConfig);
 
     userData.level = level;
     userData.xp = newXp;

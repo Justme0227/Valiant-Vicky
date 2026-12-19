@@ -49,7 +49,7 @@ export default {
         try {
           const member = await interaction.guild.members.fetch(user.userId).catch(() => null);
           const userMention = member?.user.toString() || `<@${user.userId}>`;
-          const xpForNextLevel = getXpForLevel(user.level + 1);
+          const xpForNextLevel = getXpForLevel(user.level, levelingConfig);
 
           let rankPrefix = `${index + 1}.`;
           if (index === 0) rankPrefix = '🥇';
@@ -57,7 +57,7 @@ export default {
           else if (index === 2) rankPrefix = '🥉';
           else rankPrefix = `**${index + 1}.**`;
 
-          return `${rankPrefix} ${userMention} - Level ${user.level} (${user.xp}/${xpForNextLevel} XP)`;
+          return `${rankPrefix} ${userMention} - Level ${user.level} (${xpForNextLevel > 0 ? `${user.xp}/${xpForNextLevel} XP` : 'MAX'})`;
         } catch {
           return `**${index + 1}.** Error loading user ${user.userId}`;
         }

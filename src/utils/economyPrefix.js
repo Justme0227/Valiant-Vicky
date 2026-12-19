@@ -1,3 +1,4 @@
+import { buildLevelCard } from './levelCard.js';
 import { ContainerBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder } from 'discord.js';
 import { COIN, ensureCoinEmoji } from './coins.js';
 import { logger } from './logger.js';
@@ -303,6 +304,17 @@ export async function handleEconomyPrefix(message, client) {
         }
         if (word === 'chess' && (!words[1] || ['help', 'commands', 'cmds'].includes(words[1].toLowerCase()))) {
             await message.reply({ components: [buildChessCard()], flags: MessageFlags.IsComponentsV2, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Coins] ?chess failed:', e));
+            return true;
+        }
+        if (['level', 'lvl', 'rank', 'xp'].includes(word)) {
+            const id = words[1] ? idFromMention(words[1]) : message.author.id;
+            const member = id ? await message.guild.members.fetch(id).catch(() => null) : null;
+            if (!member) {
+                await message.reply({ content: '❌ Usage: `?level [@user]`', allowedMentions: { repliedUser: false, parse: [] } }).catch(() => {});
+                return true;
+            }
+            const card = await buildLevelCard(client, message.guild, member);
+            await message.reply({ ...card, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Level] ?level failed:', e));
             return true;
         }
         const key = ALIASES[word];
