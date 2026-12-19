@@ -18,6 +18,7 @@ import { isCommandEnabled } from '../services/commandAccessService.js';
 import { resolveSlashAccessKey } from '../utils/messageAdapter.js';
 import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
+import { economyChannelBlock } from '../utils/coins.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleTicketPanelSelect, PANEL_SELECT_ID } from '../utils/ticketPanel.js';
 import { getAllReactionRoleMessages } from '../services/reactionRoleService.js';
@@ -227,6 +228,14 @@ export default {
             });
             if (!permissionAllowed) {
               return;
+            }
+
+            if (command.category === 'Economy') {
+              const blocked = economyChannelBlock(interaction.channel);
+              if (blocked) {
+                await interaction.reply({ content: blocked, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+                return;
+              }
             }
 
             await command.execute(interaction, guildConfig, client);

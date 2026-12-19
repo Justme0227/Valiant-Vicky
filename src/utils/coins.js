@@ -44,6 +44,15 @@ export const STARTING_COINS = 100;        // what a brand-new player starts with
 export const COMMAND_GAP_SECONDS = 3;     // "too fast" guard between game commands (match your channel slowmode)
 export const DEFAULT_NICK_PRICE = 500;    // price of the nickname pass (admins can change it with /shop nickprice)
 
+export const ECONOMY_CHANNEL_ID = '1582343806135836753'; // economy commands and games only work here
+
+/** Returns the "wrong channel" message, or null when the command is allowed in this channel. */
+export function economyChannelBlock(channel) {
+    if (!channel) return null;
+    if (channel.id === ECONOMY_CHANNEL_ID || channel.parentId === ECONOMY_CHANNEL_ID) return null;
+    return `🎮 Economy commands and games only work in <#${ECONOMY_CHANNEL_ID}>. Head over there to play!`;
+}
+
 export const COLORS = { win: 0x57f287, lose: 0xed4245, info: 0xf1c40f, neutral: 0x5865f2 };
 
 // ---------------------------------------------------------------------------

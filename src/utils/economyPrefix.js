@@ -1,6 +1,6 @@
 import { buildLevelCard } from './levelCard.js';
 import { ContainerBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder } from 'discord.js';
-import { COIN, ensureCoinEmoji } from './coins.js';
+import { COIN, ensureCoinEmoji, economyChannelBlock } from './coins.js';
 import { logger } from './logger.js';
 import coinsCommand from '../commands/Economy/coins.js';
 import coinflipCommand from '../commands/Economy/coinflip.js';
@@ -298,6 +298,17 @@ export async function handleEconomyPrefix(message, client) {
         if (!words.length) return false;
 
         const word = words[0].toLowerCase();
+
+        // Economy and games only work in the economy channel (?level, ?help and non-economy words are left alone)
+        const isEconomyWord = word === 'eco' || word === 'economy' || word === 'coinhelp' || word === 'chess' || (ALIASES[word] && ALIASES[word] !== 'help');
+        if (isEconomyWord) {
+            const blocked = economyChannelBlock(message.channel);
+            if (blocked) {
+                const warn = await message.reply({ content: blocked, allowedMentions: { repliedUser: false, parse: [] } }).catch(() => null);
+                if (warn) setTimeout(() => warn.delete().catch(() => {}), 10000);
+                return true;
+            }
+        }
         if (word === 'eco' || word === 'economy' || word === 'coinhelp') {
             await ensureCoinEmoji(client).catch(() => {});
             await message.reply({ components: [buildEcoCard()], flags: MessageFlags.IsComponentsV2, allowedMentions: { repliedUser: false, parse: [] } }).catch((e) => logger.error('[Coins] ?eco failed:', e));
