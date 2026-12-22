@@ -1,6 +1,8 @@
 // Luck for giveaways: a member's chance to be picked is multiplied by (1 + luck%/100).
 // Luck can be given to a user or a role, forever or until a time runs out. All luck a member has adds up.
-import { selectWinners } from '../services/giveawayService.js';
+import { selectWinners, createGiveawayEmbed } from '../services/giveawayService.js';
+import { getGuildGiveaways } from './giveaways.js';
+import { logger } from './logger.js';
 
 const key = (guildId) => `giveaway_luck:${guildId}`;
 export const MAX_LUCK = 1000;
@@ -11,6 +13,22 @@ export async function getLuck(client, guildId) {
         users: raw?.users && typeof raw.users === 'object' ? raw.users : {},
         roles: raw?.roles && typeof raw.roles === 'object' ? raw.roles : {},
     };
+}
+
+// Remembers each server's luck so the giveaway panel can show it without a database read
+const cache = new Map();
+
+/** Lines for the giveaway panel, like "<@&role> - 25% more luck 🍀". Empty when nobody has luck. */
+export function luckPanelText(guildId) {
+    const luck = cache.get(guildId);
+    if (!luck) return '';
+    const now = Date.now();
+    const rows = [
+        ...Object.entries(luck.roles).map(([id, e]) => ({ mention: `<@&${id}>`, e })),
+        ...Object.entries(luck.users).map(([id, e]) => ({ mention: `<@${id}>`, e })),
+    ].filter((r) => !r.e.expiresAt || r.e.expiresAt > now).sort((a, b) => b.e.percent - a.e.percent).slice(0, 12);
+    if (!rows.length) return '';
+    return `-# Luck\n${rows.map((r) => `* ${r.mention} - ${r.e.percent}% more luck 🍀${r.e.expiresAt ? ` (ends <t:${Math.floor(r.e.expiresAt / 1000)}:R>)` : ''}`).join('\n')}`;
 }
 
 const alive = (e, now) => e && (!e.expiresAt || e.expiresAt > now);
@@ -26,6 +44,7 @@ export async function getActiveLuck(client, guildId) {
         }
     }
     if (changed) await client.db.set(key(guildId), luck);
+    cache.set(guildId, luck);
     return luck;
 }
 
@@ -95,4 +114,19 @@ export async function drawWinners(client, guild, participants, winnerCount) {
         pool.splice(idx, 1);
     }
     return picked;
+}
+
+/** Re-draws the running giveaways of a server so their panel shows the current luck. */
+export async function refreshGiveawayPanels(client, guild) {
+    try {
+        await getActiveLuck(client, guild.id);
+        const list = (await getGuildGiveaways(client, guild.id)).filter((g) => !g.ended && !g.isEnded && !g.animating);
+        for (const g of list) {
+            const channel = await guild.channels.fetch(g.channelId).catch(() => null);
+            const message = await channel?.messages?.fetch(g.messageId).catch(() => null);
+            if (message) await message.edit({ embeds: [createGiveawayEmbed(g, 'active')] }).catch(() => {});
+        }
+    } catch (error) {
+        logger.debug(`Could not refresh giveaway panels: ${error.message}`);
+    }
 }

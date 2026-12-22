@@ -28,6 +28,7 @@ export default {
         initRiffyAfterReady(client);
       }
 
+      try { const { getActiveLuck } = await import('../utils/giveawayLuck.js'); for (const g of client.guilds.cache.values()) await getActiveLuck(client, g.id); } catch { /* luck lines appear after the first change */ }
       const recoveredGiveaways = await recoverGiveawayAnimations(client).catch(() => 0);
       if (recoveredGiveaways) startupLog(`Finished ${recoveredGiveaways} giveaway(s) that were interrupted by a restart`);
 

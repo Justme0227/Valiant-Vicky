@@ -12,11 +12,13 @@ import {
     RadioGroupBuilder,
     RoleSelectMenuBuilder,
     SlashCommandBuilder,
+    StringSelectMenuBuilder,
     TextInputBuilder,
     TextInputStyle,
     UserSelectMenuBuilder,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
+import { MAX_LUCK, getActiveLuck, parseDuration, refreshGiveawayPanels, removeLuck, setLuck } from '../../utils/giveawayLuck.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
 import { downloadImage } from '../../utils/imageHost.js';
 import { createGiveawayButtons } from '../../services/giveawayService.js';
@@ -119,7 +121,7 @@ function mainRows(sid, t) {
     if (t.ticketChannelId) channel.setDefaultChannels(t.ticketChannelId);
     return [
         new ActionRowBuilder().addComponents(b('text', 'Text'), b('look', 'Colors and images'), b('icons', 'Icons and footer'), b('fields', 'Fields'), b('reqs', 'Requirements')),
-        new ActionRowBuilder().addComponents(b('video', 'Video'), b('anim', 'Draw and claim'), b('editors', 'Editors'), b('preview', 'Preview', ButtonStyle.Primary)),
+        new ActionRowBuilder().addComponents(b('video', 'Video'), b('anim', 'Draw and claim'), b('editors', 'Editors'), b('luck', '🍀 Luck'), b('preview', 'Preview', ButtonStyle.Primary)),
         new ActionRowBuilder().addComponents(roles),
         new ActionRowBuilder().addComponents(channel),
     ];
@@ -141,6 +143,35 @@ function editorsView(sid, t) {
             new ActionRowBuilder().addComponents(roles),
             new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`gws-${sid}-back`).setLabel('Back').setStyle(ButtonStyle.Secondary)),
         ],
+    };
+}
+
+function luckView(sid, luck, guild) {
+    const rows = [
+        ...Object.entries(luck.roles).map(([id, e]) => ({ type: 'role', id, e })),
+        ...Object.entries(luck.users).map(([id, e]) => ({ type: 'user', id, e })),
+    ];
+    const line = (r) => `${r.type === 'role' ? `<@&${r.id}>` : `<@${r.id}>`} - **${r.e.percent}%** more luck 🍀 · ${r.e.expiresAt ? `ends <t:${Math.floor(r.e.expiresAt / 1000)}:R>` : 'permanent'}`;
+    const users = new UserSelectMenuBuilder().setCustomId(`gws-${sid}-luckusers`).setPlaceholder('Give luck to members...').setMinValues(1).setMaxValues(10);
+    const roles = new RoleSelectMenuBuilder().setCustomId(`gws-${sid}-luckroles`).setPlaceholder('Give luck to roles...').setMinValues(1).setMaxValues(10);
+    const components = [new ActionRowBuilder().addComponents(roles), new ActionRowBuilder().addComponents(users)];
+    if (rows.length) {
+        components.push(new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder().setCustomId(`gws-${sid}-luckremove`).setPlaceholder('Take luck away...').setMinValues(1).setMaxValues(Math.min(rows.length, 25)).addOptions(
+                rows.slice(0, 25).map((r) => ({ label: `${r.type === 'role' ? (guild.roles.cache.get(r.id)?.name ?? `Role ${r.id}`) : (guild.members.cache.get(r.id)?.displayName ?? `Member ${r.id}`)} (${r.e.percent}%)`.slice(0, 100), value: `${r.type}:${r.id}`, description: r.e.expiresAt ? 'Temporary' : 'Permanent' })),
+            ),
+        ));
+    }
+    components.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`gws-${sid}-back`).setLabel('Back').setStyle(ButtonStyle.Secondary)));
+    return {
+        embeds: [new RichEmbed().setColor(GOLD).setTitle('Giveaway luck 🍀').setDescription([
+            'Luck makes a member more likely to win. **100% = twice the normal chance.** Luck adds up if someone has several.',
+            'Pick roles or members below, then choose how much luck and for how long (empty = permanent).',
+            'Running giveaways show everyone who has luck on their panel.',
+            '',
+            rows.length ? rows.slice(0, 20).map(line).join('\n') : 'Nobody has luck yet.',
+        ].join('\n').slice(0, 4000))],
+        components,
     };
 }
 
@@ -304,7 +335,8 @@ export default {
         const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
         let view = 'main';
         const save = () => saveTemplate(client, guild.id, t);
-        const panel = () => (view === 'editors' ? editorsView(sid, t) : { embeds: [summaryEmbed(t, guild)], components: mainRows(sid, t) });
+        let luckData = { users: {}, roles: {} };
+        const panel = () => (view === 'luck' ? luckView(sid, luckData, guild) : view === 'editors' ? editorsView(sid, t) : { embeds: [summaryEmbed(t, guild)], components: mainRows(sid, t) });
 
         const message = await interaction.editReply(panel());
         const collector = message.createMessageComponentCollector({
@@ -348,9 +380,38 @@ export default {
                 if (i.isButton()) {
                     if (action === 'back') { view = 'main'; return await i.update(panel()); }
                     if (action === 'editors') { view = 'editors'; return await i.update(panel()); }
+                    if (action === 'luck') { luckData = await getActiveLuck(client, guild.id); view = 'luck'; return await i.update(panel()); }
                     if (action === 'preview') return await preview(i);
                     if (MODALS[action]) return await openModal(i, action);
                     return;
+                }
+                if (action === 'luckroles' || action === 'luckusers') {
+                    const type = action === 'luckroles' ? 'role' : 'user';
+                    const ids = [...i.values];
+                    const modalId = `gws-${sid}-modal-luck-${Date.now()}`;
+                    await i.showModal(new ModalBuilder().setCustomId(modalId).setTitle('How much luck?').addLabelComponents(
+                        textLabel('percent', `Extra luck in % (1 to ${MAX_LUCK})`, { max: 4, required: true, placeholder: '25', description: '100 = twice as likely to win' }),
+                        textLabel('duration', 'How long? Empty = permanent', { max: 20, placeholder: '30m, 12h, 3d or 1w' }),
+                    ));
+                    const m = await i.awaitModalSubmit({ time: MODAL_MS, filter: (x) => x.customId === modalId && x.user.id === interaction.user.id }).catch(() => null);
+                    if (!m) return;
+                    await m.deferUpdate().catch(() => {});
+                    const percent = Number(readText(m, 'percent').replace('%', ''));
+                    const durText = readText(m, 'duration');
+                    const ms = durText ? parseDuration(durText) : null;
+                    if (!Number.isInteger(percent) || percent < 1 || percent > MAX_LUCK || (durText && !ms)) {
+                        return await m.followUp({ content: `❌ Luck must be a whole number from 1 to ${MAX_LUCK}, and the time something like 30m, 12h, 3d or 1w.`, flags: MessageFlags.Ephemeral });
+                    }
+                    for (const id of ids) await setLuck(client, guild.id, { type, id, percent, expiresAt: ms ? Date.now() + ms : null });
+                    luckData = await getActiveLuck(client, guild.id);
+                    await m.editReply(panel()).catch(() => {});
+                    return void refreshGiveawayPanels(client, guild);
+                }
+                if (action === 'luckremove') {
+                    for (const v of i.values) { const [type, id] = v.split(':'); await removeLuck(client, guild.id, { type, id }); }
+                    luckData = await getActiveLuck(client, guild.id);
+                    await i.update(panel());
+                    return void refreshGiveawayPanels(client, guild);
                 }
                 if (action === 'roles') t.requiredRoleIds = [...i.values];
                 else if (action === 'ticket') t.ticketChannelId = i.values[0] ?? null;

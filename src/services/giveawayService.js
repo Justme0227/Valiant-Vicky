@@ -1,6 +1,6 @@
 // giveawayService.js
 
-import { drawWinners } from '../utils/giveawayLuck.js';
+import { drawWinners, luckPanelText } from '../utils/giveawayLuck.js';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
@@ -137,12 +137,17 @@ export function validateWinnerCount(winnerCount) {
 
 export function createGiveawayEmbed(giveaway, status, winners = []) {
     const embed = baseGiveawayEmbed(giveaway, status, winners);
+    const luckText = status === 'active' ? luckPanelText(giveaway?.guildId) : '';
+    if (luckText) {
+        const data = embed.data ?? {};
+        embed.data.description = `${data.description ? `${data.description}\n\n` : ''}${luckText}`.slice(0, 4096); // set directly so the emoji is kept
+    }
     const ids = giveaway?.blacklist ?? [];
     if (ids.length) {
         const block = `-# Blacklisted\n${ids.slice(0, 15).map((id) => `* <@${id}>`).join('\n')}${ids.length > 15 ? `\n* …and ${ids.length - 15} more` : ''}`;
         const data = embed.data ?? {};
         const desc = data.description ? `${data.description}\n\n${block}` : block;
-        embed.setDescription(desc.slice(0, 4096));
+        embed.data.description = desc.slice(0, 4096); // set directly so the emoji is kept
     }
     return embed;
 }

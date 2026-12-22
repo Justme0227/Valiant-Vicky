@@ -1,5 +1,5 @@
 import { MessageFlags, PermissionFlagsBits, Role, SlashCommandBuilder } from 'discord.js';
-import { MAX_LUCK, getActiveLuck, parseDuration, removeLuck, setLuck } from '../../utils/giveawayLuck.js';
+import { MAX_LUCK, getActiveLuck, parseDuration, refreshGiveawayPanels, removeLuck, setLuck } from '../../utils/giveawayLuck.js';
 
 const EPH = MessageFlags.Ephemeral;
 const who = (o) => o.setName('target').setDescription('The member or role').setRequired(true);
@@ -44,7 +44,8 @@ export default {
 
         if (sub === 'remove') {
             const had = await removeLuck(client, gid, { type, id });
-            return interaction.reply({ content: had ? `✅ ${label} has no luck anymore.` : `${label} didn't have any luck.`, flags: EPH, allowedMentions: noPing });
+            await interaction.reply({ content: had ? `✅ ${label} has no luck anymore.` : `${label} didn't have any luck.`, flags: EPH, allowedMentions: noPing });
+            return had ? refreshGiveawayPanels(client, interaction.guild) : undefined;
         }
 
         const percent = interaction.options.getInteger('percent');
@@ -56,9 +57,10 @@ export default {
             expiresAt = Date.now() + ms;
         }
         await setLuck(client, gid, { type, id, percent, expiresAt });
-        return interaction.reply({
+        await interaction.reply({
             content: `🍀 ${label} now has **+${percent}%** luck in giveaways (${percent >= 100 ? `${Math.round((1 + percent / 100) * 100) / 100}× the normal chance` : `${percent}% more likely to win`}), ${expiresAt ? `until <t:${Math.floor(expiresAt / 1000)}:f> (<t:${Math.floor(expiresAt / 1000)}:R>)` : '**permanently**'}.`,
             flags: EPH, allowedMentions: noPing,
         });
+        return refreshGiveawayPanels(client, interaction.guild);
     },
 };
