@@ -13,7 +13,12 @@ export default {
 
   async execute(client) {
     try {
-      client.user.setPresence(config.bot.presence);
+      // Discord can drop the status after a reconnect, so set it again every few minutes and on every resume
+      const applyPresence = () => { try { client.user?.setPresence(config.bot.presence); } catch (e) { logger.warn(`Could not set status: ${e.message}`); } };
+      applyPresence();
+      setInterval(applyPresence, 10 * 60_000).unref();
+      client.on(Events.ShardResume, applyPresence);
+      client.on(Events.ShardReady, applyPresence);
 
       startupLog(`Ready! Logged in as ${client.user.tag}`);
       startupLog(`Serving ${client.guilds.cache.size} guild(s)`);

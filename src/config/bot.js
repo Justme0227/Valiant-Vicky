@@ -23,8 +23,8 @@ export const botConfig = {
     // 5 = Competing
     activities: [
       {
-        name: "PV | Booga SMP", // required by Discord API, not shown in the client
-        state: "Primo Victoria top 1 clan",     // this is what people actually see
+        name: "PV | Booga SMP",
+        state: "Booga SMP primo victoria",
         type: 5,               // Custom
       },
     ],
