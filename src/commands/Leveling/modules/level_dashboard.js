@@ -20,7 +20,7 @@ import { InteractionHelper } from '../../../utils/interactionHelper.js';
 import { successEmbed } from '../../../utils/embeds.js';
 import { logger } from '../../../utils/logger.js';
 import { TitanBotError, ErrorTypes, replyUserError } from '../../../utils/errorHandler.js';
-import { getLevelingConfig, saveLevelingConfig } from '../../../services/leveling/leveling.js';
+import { getLevelingConfig, saveLevelingConfig, applyCurve, curveOf, getXpForLevel, calculateTotalXp, levelTableChunks, DEFAULT_CURVE } from '../../../services/leveling/leveling.js';
 import { botHasPermission } from '../../../utils/permissionGuard.js';
 import { startDashboardSession } from '../../../utils/dashboardSession.js';
 
@@ -43,6 +43,17 @@ function buildDashboardEmbed(cfg, guild) {
     const ignoredChValue = ignoredChannels.length > 0 ? ignoredChannels.map(id => `<#${id}>`).join(',') : '`None`';
     const ignoredRoValue = ignoredRoles.length > 0 ? ignoredRoles.map(id => `<@&${id}>`).join(',') : '`None`';
 
+    const curve = curveOf(cfg);
+    const sample = [1, 10, 25, curve.maxLevel].filter((l, i, a) => l <= curve.maxLevel && a.indexOf(l) === i);
+    const curveValue = [
+        `Max level **${curve.maxLevel}** · Level 1 costs **${curve.baseXp} XP** · each level costs **${Math.round((curve.xpGrowth - 1) * 1000) / 10}%** more`,
+        sample.map((l) => `Lv ${l}: ${getXpForLevel(l - 1, curve).toLocaleString('en-US')} XP`).join(' · '),
+        `All the way to max: **${calculateTotalXp(curve.maxLevel, 0, curve).toLocaleString('en-US')} XP** (press **Level table** for every level)`,
+    ].join('\n');
+    const boosts = Object.entries(cfg.roleBoosts ?? {});
+    const boostValue = boosts.length ? boosts.map(([id, m]) => `<@&${id}> ×${m}`).join('\n') : '`None`';
+    const mult = cfg.xpMultiplier && cfg.xpMultiplier !== 1 ? `×${cfg.xpMultiplier}` : '×1 (normal)';
+
     return new EmbedBuilder()
         .setTitle('⚡ Leveling System Dashboard')
         .setDescription(`Manage leveling settings for **${guild.name}**.\nSelect an option below to modify a setting.`)
@@ -53,7 +64,9 @@ function buildDashboardEmbed(cfg, guild) {
             { name: 'Announcements', value: cfg.announceLevelUp !== false ? '**Enabled**' : '**Disabled**', inline: true },
             { name: 'XP per Message', value: `\`${xpMin} – ${xpMax}\``, inline: true },
             { name: 'XP Cooldown', value: `\`${cooldown}s\``, inline: true },
-            { name: '\u200B', value: '\u200B', inline: true },
+            { name: 'XP Multiplier', value: `\`${mult}\``, inline: true },
+            { name: 'XP Curve (max level and level costs)', value: curveValue.slice(0, 1024), inline: false },
+            { name: 'Booster Roles', value: boostValue.slice(0, 1024), inline: false },
             { name: 'Level-up Message', value: msgPreview, inline: false },
             { name: 'Role Rewards', value: rewardsValue, inline: false },
             { name: 'Ignored Channels', value: ignoredChValue, inline: true },
@@ -68,6 +81,26 @@ function buildSelectMenu(guildId) {
         .setCustomId(`level_cfg_${guildId}`)
         .setPlaceholder('Select a setting to configure...')
         .addOptions(
+            new StringSelectMenuOptionBuilder()
+                .setLabel('XP Curve and Max Level')
+                .setDescription('Max level, XP for level 1 and how fast it grows')
+                .setValue('curve')
+                .setEmoji('📈'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('XP Multiplier')
+                .setDescription('Double XP events: change how much XP everyone earns')
+                .setValue('multiplier')
+                .setEmoji('✖️'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Add Booster Role')
+                .setDescription('A role that earns extra XP (e.g. boosters get x1.5)')
+                .setValue('boost_add')
+                .setEmoji('🚀'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Remove Booster Role')
+                .setDescription('Take a booster role away')
+                .setValue('boost_remove')
+                .setEmoji('➖'),
             new StringSelectMenuOptionBuilder()
                 .setLabel('Change Level-up Channel')
                 .setDescription('Set the channel where level-up notifications are sent')
@@ -111,6 +144,13 @@ function buildSelectMenu(guildId) {
         );
 }
 
+function buildToolsRow(guildId) {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`level_cfg_table_${guildId}`).setLabel('Level table').setStyle(ButtonStyle.Primary).setEmoji('📊'),
+        new ButtonBuilder().setCustomId(`level_cfg_reset_curve_${guildId}`).setLabel('Reset curve to default').setStyle(ButtonStyle.Secondary).setEmoji('↩️'),
+    );
+}
+
 function buildButtonRow(cfg, guildId, disabled = false) {
     const announceOn = cfg.announceLevelUp !== false;
     const systemOn = cfg.enabled !== false;
@@ -136,6 +176,7 @@ async function refreshDashboard(rootInteraction, cfg, guildId) {
         embeds: [buildDashboardEmbed(cfg, rootInteraction.guild)],
         components: [
             buildButtonRow(cfg, guildId),
+            buildToolsRow(guildId),
             new ActionRowBuilder().addComponents(selectMenu),
         ],
     }).catch(() => {});
@@ -161,15 +202,30 @@ export default {
                 embeds: [buildDashboardEmbed(cfg, interaction.guild)],
                 components: [
                     buildButtonRow(cfg, guildId),
+                    buildToolsRow(guildId),
                     new ActionRowBuilder().addComponents(buildSelectMenu(guildId)),
                 ],
                 selectMenuId: `level_cfg_${guildId}`,
                 buttonMatcher: (customId) =>
                     customId === `level_cfg_toggle_announce_${guildId}` ||
-                    customId === `level_cfg_toggle_system_${guildId}`,
+                    customId === `level_cfg_toggle_system_${guildId}` ||
+                    customId === `level_cfg_table_${guildId}` ||
+                    customId === `level_cfg_reset_curve_${guildId}`,
                 onSelect: async (selectInteraction) => {
                     const selectedOption = selectInteraction.values[0];
                     switch (selectedOption) {
+                        case 'curve':
+                            await handleCurve(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'multiplier':
+                            await handleMultiplier(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'boost_add':
+                            await handleBoostAdd(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'boost_remove':
+                            await handleBoostRemove(selectInteraction, interaction, cfg, guildId, client);
+                            break;
                         case 'channel':
                             await handleChannel(selectInteraction, interaction, cfg, guildId, client);
                             break;
@@ -198,6 +254,27 @@ export default {
                 },
                 onButton: async (btnInteraction) => {
                     await btnInteraction.deferUpdate().catch(() => null);
+
+                    if (btnInteraction.customId === `level_cfg_table_${guildId}`) {
+                        const { chunks, totalXp, maxLevel } = levelTableChunks(cfg);
+                        for (let k = 0; k < chunks.length; k++) {
+                            await btnInteraction.followUp({
+                                content: `${k === 0 ? `📊 **Level table** (max level ${maxLevel}, ${totalXp.toLocaleString('en-US')} XP in total)\n\`+XP\` is what that level costs, \`total\` is all the XP needed to reach it.\n` : ''}\`\`\`\n${chunks[k]}\n\`\`\``,
+                                flags: MessageFlags.Ephemeral,
+                            });
+                        }
+                        return;
+                    }
+                    if (btnInteraction.customId === `level_cfg_reset_curve_${guildId}`) {
+                        const moved = await applyCurve(client, guildId, cfg, { maxLevel: DEFAULT_CURVE.maxLevel, baseXp: DEFAULT_CURVE.baseXp, xpGrowth: DEFAULT_CURVE.xpGrowth });
+                        await btnInteraction.followUp({
+                            embeds: [successEmbed('✅ Curve Reset', `Back to max level **${DEFAULT_CURVE.maxLevel}**, level 1 costs **${DEFAULT_CURVE.baseXp} XP**, +${Math.round((DEFAULT_CURVE.xpGrowth - 1) * 100)}% per level. ${moved} member${moved === 1 ? '' : 's'} moved to their new level.`)],
+                            flags: MessageFlags.Ephemeral,
+                        });
+                        await refreshDashboard(interaction, cfg, guildId);
+                        return;
+                    }
+
                     const isAnnounce = btnInteraction.customId === `level_cfg_toggle_announce_${guildId}`;
 
                     if (isAnnounce) {
@@ -717,5 +794,100 @@ async function handleXpCooldown(selectInteraction, rootInteraction, cfg, guildId
         flags: MessageFlags.Ephemeral,
     });
 
+    await refreshDashboard(rootInteraction, cfg, guildId);
+}
+
+async function handleCurve(selectInteraction, rootInteraction, cfg, guildId, client) {
+    const c = curveOf(cfg);
+    const id = `level_cfg_curve_${guildId}`;
+    const field = (cid, label, value, ph) => new ActionRowBuilder().addComponents(
+        new TextInputBuilder().setCustomId(cid).setLabel(label).setStyle(TextInputStyle.Short).setValue(String(value)).setMaxLength(6).setRequired(true).setPlaceholder(ph),
+    );
+    await selectInteraction.showModal(new ModalBuilder().setCustomId(id).setTitle('📈 XP Curve and Max Level').addComponents(
+        field('max_level', 'Max level (1–1000)', c.maxLevel, '60'),
+        field('base_xp', 'XP needed for level 1', c.baseXp, '50'),
+        field('growth', 'Each level costs this % more (0–50)', Math.round((c.xpGrowth - 1) * 1000) / 10, '7'),
+    ));
+    const submitted = await selectInteraction.awaitModalSubmit({ filter: (i) => i.customId === id && i.user.id === selectInteraction.user.id, time: 120_000 }).catch(() => null);
+    if (!submitted) return;
+
+    const num = (k) => Number(String(submitted.fields.getTextInputValue(k)).replace(',', '.').trim());
+    const maxLevel = Math.floor(num('max_level')), baseXp = Math.floor(num('base_xp')), growth = num('growth');
+    if (!(maxLevel >= 1 && maxLevel <= 1000) || !(baseXp >= 1 && baseXp <= 100000) || !(growth >= 0 && growth <= 50)) {
+        await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'Max level must be 1–1000, level 1 cost 1–100000 and growth 0–50 (%).' });
+        return;
+    }
+    await submitted.deferReply({ flags: MessageFlags.Ephemeral });
+    const moved = await applyCurve(client, guildId, cfg, { maxLevel, baseXp, xpGrowth: 1 + growth / 100 });
+    await submitted.editReply({
+        embeds: [successEmbed('✅ XP Curve Updated', `Max level **${maxLevel}** · level 1 costs **${baseXp} XP** · each level costs **${growth}%** more.\n${moved} member${moved === 1 ? '' : 's'} moved to their new level (total XP is kept). Press **Level table** to see every level.`)],
+    });
+    await refreshDashboard(rootInteraction, cfg, guildId);
+}
+
+async function handleMultiplier(selectInteraction, rootInteraction, cfg, guildId, client) {
+    const id = `level_cfg_mult_${guildId}`;
+    await selectInteraction.showModal(new ModalBuilder().setCustomId(id).setTitle('✖️ XP Multiplier').addComponents(
+        new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('mult').setLabel('Multiplier (0.1–10, 1 = normal, 2 = double)').setStyle(TextInputStyle.Short)
+                .setValue(String(cfg.xpMultiplier ?? 1)).setMaxLength(5).setRequired(true).setPlaceholder('2'),
+        ),
+    ));
+    const submitted = await selectInteraction.awaitModalSubmit({ filter: (i) => i.customId === id && i.user.id === selectInteraction.user.id, time: 120_000 }).catch(() => null);
+    if (!submitted) return;
+    const m = Number(String(submitted.fields.getTextInputValue('mult')).replace(',', '.').trim());
+    if (!(m >= 0.1 && m <= 10)) {
+        await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'The multiplier must be a number from **0.1** to **10**.' });
+        return;
+    }
+    cfg.xpMultiplier = Math.round(m * 100) / 100;
+    await saveLevelingConfig(client, guildId, cfg);
+    await submitted.reply({ embeds: [successEmbed('✅ Multiplier Updated', cfg.xpMultiplier === 1 ? 'XP is back to normal.' : `Everyone now earns **×${cfg.xpMultiplier}** XP per message.`)], flags: MessageFlags.Ephemeral });
+    await refreshDashboard(rootInteraction, cfg, guildId);
+}
+
+async function handleBoostAdd(selectInteraction, rootInteraction, cfg, guildId, client) {
+    const id = `level_cfg_boost_add_${guildId}`;
+    const roleSelect = new RoleSelectMenuBuilder().setCustomId('boost_role').setPlaceholder('Select a role...').setMinValues(1).setMaxValues(1).setRequired(true);
+    await selectInteraction.showModal(new ModalBuilder().setCustomId(id).setTitle('🚀 Add Booster Role')
+        .addLabelComponents(new LabelBuilder().setLabel('Role').setDescription('Members with this role earn extra XP').setRoleSelectMenuComponent(roleSelect))
+        .addComponents(new ActionRowBuilder().addComponents(
+            new TextInputBuilder().setCustomId('boost_mult').setLabel('Multiplier (1.1–10, 1.5 = 50% more)').setStyle(TextInputStyle.Short).setMaxLength(5).setRequired(true).setPlaceholder('1.5'),
+        )));
+    const submitted = await selectInteraction.awaitModalSubmit({ filter: (i) => i.customId === id && i.user.id === selectInteraction.user.id, time: 120_000 }).catch(() => null);
+    if (!submitted) return;
+    const m = Number(String(submitted.fields.getTextInputValue('boost_mult')).replace(',', '.').trim());
+    if (!(m > 1 && m <= 10)) {
+        await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'The booster multiplier must be above **1** and at most **10** (like 1.5).' });
+        return;
+    }
+    const roleId = submitted.fields.getField('boost_role').values[0];
+    if (Object.keys(cfg.roleBoosts ?? {}).length >= 10 && !cfg.roleBoosts?.[roleId]) {
+        await replyUserError(submitted, { type: ErrorTypes.VALIDATION, message: 'You can have up to **10** booster roles.' });
+        return;
+    }
+    cfg.roleBoosts = { ...(cfg.roleBoosts ?? {}), [roleId]: Math.round(m * 100) / 100 };
+    await saveLevelingConfig(client, guildId, cfg);
+    await submitted.reply({ embeds: [successEmbed('✅ Booster Role Added', `Members with <@&${roleId}> now earn **×${cfg.roleBoosts[roleId]}** XP. If someone has several booster roles, only the best one counts.`)], flags: MessageFlags.Ephemeral });
+    await refreshDashboard(rootInteraction, cfg, guildId);
+}
+
+async function handleBoostRemove(selectInteraction, rootInteraction, cfg, guildId, client) {
+    if (!Object.keys(cfg.roleBoosts ?? {}).length) {
+        await selectInteraction.deferUpdate();
+        await replyUserError(selectInteraction, { type: ErrorTypes.USER_INPUT, message: 'There are no booster roles to remove.' });
+        return;
+    }
+    const id = `level_cfg_boost_rm_${guildId}`;
+    const roleSelect = new RoleSelectMenuBuilder().setCustomId('boost_role').setPlaceholder('Select booster roles to remove...').setMinValues(1).setMaxValues(10).setRequired(true);
+    await selectInteraction.showModal(new ModalBuilder().setCustomId(id).setTitle('➖ Remove Booster Role')
+        .addLabelComponents(new LabelBuilder().setLabel('Booster roles').setDescription('Pick the booster roles to remove').setRoleSelectMenuComponent(roleSelect)));
+    const submitted = await selectInteraction.awaitModalSubmit({ filter: (i) => i.customId === id && i.user.id === selectInteraction.user.id, time: 120_000 }).catch(() => null);
+    if (!submitted) return;
+    const ids = submitted.fields.getField('boost_role').values;
+    const removed = ids.filter((r) => cfg.roleBoosts?.[r]);
+    for (const r of removed) delete cfg.roleBoosts[r];
+    await saveLevelingConfig(client, guildId, cfg);
+    await submitted.reply({ embeds: [successEmbed(removed.length ? '✅ Booster Roles Removed' : 'Nothing removed', removed.length ? removed.map((r) => `<@&${r}>`).join(', ') : 'None of the roles you picked were booster roles.')], flags: MessageFlags.Ephemeral });
     await refreshDashboard(rootInteraction, cfg, guildId);
 }

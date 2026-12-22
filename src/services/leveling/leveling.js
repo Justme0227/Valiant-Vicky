@@ -1,11 +1,12 @@
 // leveling.js
 
+import { Mutex } from '../../utils/mutex.js';
+import { getUserLevelKey } from '../../utils/database/keys.js';
 import { EmbedBuilder } from 'discord.js';
 import { logger } from '../../utils/logger.js';
 import { getGuildConfig, setGuildConfig } from '../config/guildConfig.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { addXp } from './xpSystem.js';
-import { getUserLevelKey } from '../../utils/database/keys.js';
 
 const BASE_XP = 100;
 const XP_MULTIPLIER = 1.5;
@@ -474,4 +475,42 @@ export async function deleteUserLevelData(client, guildId, userId) {
     if (error instanceof TitanBotError) throw error;
     logger.warn(`Could not delete level data for user ${userId} in guild ${guildId}`);
   }
+}
+
+/** Saves a new XP curve and moves every member to the level their total XP earns on it (total XP is kept). Returns how many moved. */
+export async function applyCurve(client, guildId, cfg, patch) {
+  const next = { ...cfg, ...patch };
+  await saveLevelingConfig(client, guildId, next);
+  let moved = 0;
+  const keys = (await client.db.list(`guild:${guildId}:leveling:users:`)) ?? [];
+  for (const key of keys) {
+    const userId = key.split(':').pop();
+    await Mutex.runExclusive(`leveling:${guildId}:${userId}`, async () => {
+      const row = await client.db.get(getUserLevelKey(guildId, userId));
+      if (!row) return;
+      const total = Math.max(0, Math.floor(row.totalXp || 0));
+      const res = getLevelFromXp(total, next);
+      if (res.level !== row.level || res.currentXp !== row.xp) {
+        await saveUserLevelData(client, guildId, userId, { ...row, level: res.level, xp: res.currentXp, totalXp: total });
+        moved++;
+      }
+    });
+  }
+  Object.assign(cfg, next);
+  return moved;
+}
+
+/** Plain-text table of what every level costs, split into chunks that fit one message. */
+export function levelTableChunks(cfg, perChunk = 20) {
+  const c = curveOf(cfg);
+  const rows = [];
+  let running = 0;
+  for (let l = 1; l <= c.maxLevel; l++) {
+    const cost = getXpForLevel(l - 1, c);
+    running += cost;
+    rows.push(`Lv ${String(l).padStart(3)}  +${String(cost).padStart(7)}  total ${String(running).padStart(8)}`);
+  }
+  const chunks = [];
+  for (let i = 0; i < rows.length; i += perChunk) chunks.push(rows.slice(i, i + perChunk).join('\n'));
+  return { chunks, totalXp: running, maxLevel: c.maxLevel };
 }

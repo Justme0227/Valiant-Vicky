@@ -249,9 +249,16 @@ async function handleLeveling(message, client) {
     const xpToGive = Math.floor(Math.random() * (safeMaxXP - safeMinXP + 1)) + safeMinXP;
 
     let finalXP = xpToGive;
-    if (levelingConfig.xpMultiplier && levelingConfig.xpMultiplier > 1) {
-      finalXP = Math.floor(finalXP * levelingConfig.xpMultiplier);
+    if (levelingConfig.xpMultiplier && levelingConfig.xpMultiplier !== 1) {
+      finalXP = finalXP * levelingConfig.xpMultiplier;
     }
+    // Booster roles: a member gets the best boost among their roles
+    const boosts = levelingConfig.roleBoosts ?? {};
+    let best = 1;
+    for (const [roleId, mult] of Object.entries(boosts)) {
+      if (message.member.roles.cache.has(roleId) && Number(mult) > best) best = Number(mult);
+    }
+    finalXP = Math.max(1, Math.floor(finalXP * best));
 
     const result = await addXp(client, message.guild, message.member, finalXP);
 

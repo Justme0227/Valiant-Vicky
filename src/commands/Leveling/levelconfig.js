@@ -1,7 +1,7 @@
 import { getColor } from '../../config/bot.js';
 import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
 import { createEmbed } from '../../utils/embeds.js';
-import { getLevelingConfig, saveLevelingConfig, saveUserLevelData, getLevelFromXp, getXpForLevel, calculateTotalXp, curveOf } from '../../services/leveling/leveling.js';
+import { getLevelingConfig, saveLevelingConfig, applyCurve, calculateTotalXp, curveOf } from '../../services/leveling/leveling.js';
 import { botHasPermission } from '../../utils/permissionGuard.js';
 import { TitanBotError, ErrorTypes, replyUserError } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -105,36 +105,19 @@ export default {
                 baseXp: interaction.options.getInteger('base_xp') ?? cur.baseXp,
                 xpGrowth: growthIn === null ? cur.xpGrowth : 1 + growthIn / 100,
             };
-            await saveLevelingConfig(client, interaction.guildId, next);
-
-            // Everyone keeps their total XP; their level is worked out again on the new curve
-            let moved = 0;
-            const keys = (await client.db.list(`guild:${interaction.guildId}:leveling:users:`)) ?? [];
-            for (const key of keys) {
-                const userId = key.split(':').pop();
-                await Mutex.runExclusive(`leveling:${interaction.guildId}:${userId}`, async () => {
-                    const row = await client.db.get(getUserLevelKey(interaction.guildId, userId));
-                    if (!row) return;
-                    const total = Math.max(0, Math.floor(row.totalXp || 0));
-                    const res = getLevelFromXp(total, next);
-                    if (res.level !== row.level || res.currentXp !== row.xp) {
-                        await saveUserLevelData(client, interaction.guildId, userId, { ...row, level: res.level, xp: res.currentXp, totalXp: total });
-                        moved++;
-                    }
-                });
-            }
-
+            const moved = await applyCurve(client, interaction.guildId, existing, {
+                maxLevel: next.maxLevel, baseXp: next.baseXp, xpGrowth: next.xpGrowth,
+            });
             const c = curveOf(next);
-            const marks = [...new Set([1, 5, 10, 20, 30, 40, 50, c.maxLevel].filter((l) => l >= 1 && l <= c.maxLevel))];
-            const lines = marks.map((l) => `Level ${l}: **${getXpForLevel(l - 1, c).toLocaleString('en-US')}** XP`);
             return await InteractionHelper.safeEditReply(interaction, {
                 embeds: [
                     createEmbed({
                         title: 'XP Curve Updated',
                         description:
-                            `**Max level:** ${c.maxLevel}\n**Level 1 costs:** ${c.baseXp} XP\n**Each level costs:** ${(Math.round((c.xpGrowth - 1) * 1000) / 10)}% more than the last\n\n` +
-                            `${lines.join('\n')}\n\n**Total XP to reach max:** ${calculateTotalXp(c.maxLevel, 0, c).toLocaleString('en-US')}\n` +
-                            `${moved} member${moved === 1 ? '' : 's'} moved to their new level (their total XP is kept).`,
+                            `**Max level:** ${c.maxLevel}\n**Level 1 costs:** ${c.baseXp} XP\n**Each level costs:** ${(Math.round((c.xpGrowth - 1) * 1000) / 10)}% more than the one before\n` +
+                            `**Total XP to reach max:** ${calculateTotalXp(c.maxLevel, 0, c).toLocaleString('en-US')}\n\n` +
+                            `${moved} member${moved === 1 ? '' : 's'} moved to their new level (their total XP is kept).\n` +
+                            'Open `/levelconfig dashboard` to see the full level table and more settings.',
                         color: 'success',
                     }),
                 ],
