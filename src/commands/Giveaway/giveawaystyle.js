@@ -18,6 +18,7 @@ import {
     UserSelectMenuBuilder,
 } from 'discord.js';
 import { logger } from '../../utils/logger.js';
+import { isBotOwner } from '../../config/bot.js';
 import { MAX_LUCK, getActiveLuck, parseDuration, refreshGiveawayPanels, removeLuck, setLuck } from '../../utils/giveawayLuck.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
 import { downloadImage } from '../../utils/imageHost.js';
@@ -112,7 +113,7 @@ function summaryEmbed(t, guild) {
         );
 }
 
-function mainRows(sid, t) {
+function mainRows(sid, t, owner = false) {
     const b = (id, label, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(`gws-${sid}-${id}`).setLabel(label).setStyle(style);
     const roles = new RoleSelectMenuBuilder().setCustomId(`gws-${sid}-roles`).setPlaceholder('Roles needed to enter (leave empty = anyone)').setMinValues(0).setMaxValues(5);
     if (t.requiredRoleIds.length) roles.setDefaultRoles(...t.requiredRoleIds);
@@ -121,7 +122,7 @@ function mainRows(sid, t) {
     if (t.ticketChannelId) channel.setDefaultChannels(t.ticketChannelId);
     return [
         new ActionRowBuilder().addComponents(b('text', 'Text'), b('look', 'Colors and images'), b('icons', 'Icons and footer'), b('fields', 'Fields'), b('reqs', 'Requirements')),
-        new ActionRowBuilder().addComponents(b('video', 'Video'), b('anim', 'Draw and claim'), b('editors', 'Editors'), b('luck', '🍀 Luck'), b('preview', 'Preview', ButtonStyle.Primary)),
+        new ActionRowBuilder().addComponents(b('video', 'Video'), b('anim', 'Draw and claim'), b('editors', 'Editors'), ...(owner ? [b('luck', '🍀 Luck')] : []), b('preview', 'Preview', ButtonStyle.Primary)),
         new ActionRowBuilder().addComponents(roles),
         new ActionRowBuilder().addComponents(channel),
     ];
@@ -336,7 +337,7 @@ export default {
         let view = 'main';
         const save = () => saveTemplate(client, guild.id, t);
         let luckData = { users: {}, roles: {} };
-        const panel = () => (view === 'luck' ? luckView(sid, luckData, guild) : view === 'editors' ? editorsView(sid, t) : { embeds: [summaryEmbed(t, guild)], components: mainRows(sid, t) });
+        const panel = () => (view === 'luck' ? luckView(sid, luckData, guild) : view === 'editors' ? editorsView(sid, t) : { embeds: [summaryEmbed(t, guild)], components: mainRows(sid, t, isBotOwner(interaction.user.id)) });
 
         const message = await interaction.editReply(panel());
         const collector = message.createMessageComponentCollector({
@@ -380,11 +381,12 @@ export default {
                 if (i.isButton()) {
                     if (action === 'back') { view = 'main'; return await i.update(panel()); }
                     if (action === 'editors') { view = 'editors'; return await i.update(panel()); }
-                    if (action === 'luck') { luckData = await getActiveLuck(client, guild.id); view = 'luck'; return await i.update(panel()); }
+                    if (action === 'luck' && isBotOwner(i.user.id)) { luckData = await getActiveLuck(client, guild.id); view = 'luck'; return await i.update(panel()); }
                     if (action === 'preview') return await preview(i);
                     if (MODALS[action]) return await openModal(i, action);
                     return;
                 }
+                if (action.startsWith('luck') && !isBotOwner(i.user.id)) return;
                 if (action === 'luckroles' || action === 'luckusers') {
                     const type = action === 'luckroles' ? 'role' : 'user';
                     const ids = [...i.values];

@@ -1,4 +1,5 @@
 import { MessageFlags, PermissionFlagsBits, Role, SlashCommandBuilder } from 'discord.js';
+import { isBotOwner } from '../../config/bot.js';
 import { MAX_LUCK, getActiveLuck, parseDuration, refreshGiveawayPanels, removeLuck, setLuck } from '../../utils/giveawayLuck.js';
 
 const EPH = MessageFlags.Ephemeral;
@@ -8,8 +9,8 @@ const noPing = { parse: [] };
 export default {
     data: new SlashCommandBuilder()
         .setName('gluck')
-        .setDescription('Give members or roles better odds in giveaways')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDescription('Owner only: give members or roles better odds in giveaways')
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
         .setDMPermission(false)
         .addSubcommand((s) => s.setName('add').setDescription('Add luck to a member or role')
             .addMentionableOption(who)
@@ -19,6 +20,9 @@ export default {
         .addSubcommand((s) => s.setName('list').setDescription('See everyone who has luck')),
 
     async execute(interaction) {
+        if (!isBotOwner(interaction.user.id)) {
+            return interaction.reply({ content: '❌ Only the bot owner can use giveaway luck.', flags: EPH });
+        }
         const client = interaction.client;
         const gid = interaction.guildId;
         const sub = interaction.options.getSubcommand();
