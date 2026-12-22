@@ -1,5 +1,6 @@
 // giveawayService.js
 
+import { drawWinners } from '../utils/giveawayLuck.js';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
@@ -325,7 +326,8 @@ export async function endGiveaway(client, giveaway, guildId, endedBy) {
         }
 
         const participants = giveaway.participants || [];
-        const winners = selectWinners(participants, giveaway.winnerCount || 1);
+        const luckGuild = await client.guilds.fetch(giveaway.guildId).catch(() => null);
+        const winners = await drawWinners(client, luckGuild, participants, giveaway.winnerCount || 1);
 
         const updatedGiveaway = {
             ...giveaway,
@@ -473,7 +475,8 @@ async function finalize(client, giveaway) {
         const template = await getTemplate(client, giveaway.guildId);
         const mentions = winners.map((id) => `<@${id}>`).join(', ');
         const where = template.ticketChannelId ? ` or go to <#${template.ticketChannelId}>` : '';
-        const announce = await channel.send({
+        const send = (payload) => (message ? message.reply({ ...payload, failIfNotExists: false }) : channel.send(payload));
+        const announce = await send({
             content: `🎉 Congratulations ${mentions}! You won **${giveaway.prize || 'the giveaway'}** 🏆\n🎁 Press **${updated.look?.claimLabel || 'Claim Prize'}** on the giveaway${where} to get your prize.`,
             allowedMentions: { users: winners },
         }).catch(() => null);
@@ -498,7 +501,8 @@ async function finalize(client, giveaway) {
             logger.debug('Error logging giveaway winner:', error);
         }
     } else {
-        await channel.send({ content: `😢 The giveaway for **${giveaway.prize}** has ended with no valid entries.` }).catch(() => {});
+        const payload = { content: `😢 The giveaway for **${giveaway.prize}** has ended with no valid entries.` };
+        await (message ? message.reply({ ...payload, failIfNotExists: false }) : channel.send(payload)).catch(() => channel.send(payload).catch(() => {}));
     }
     logger.info(`Finished giveaway ${giveaway.messageId} in guild ${guild?.id}`);
 }
@@ -537,7 +541,8 @@ export async function concludeGiveaway(client, giveaway, endedBy = 'auto', { row
     }
 
     const participants = giveaway.participants || [];
-    const winners = selectWinners(participants, giveaway.winnerCount || 1);
+    const luckGuild = await client.guilds.fetch(giveaway.guildId).catch(() => null);
+    const winners = await drawWinners(client, luckGuild, participants, giveaway.winnerCount || 1);
     const updated = {
         ...giveaway,
         ended: true,

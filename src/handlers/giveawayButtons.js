@@ -1,3 +1,4 @@
+import { drawWinners } from '../utils/giveawayLuck.js';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { successEmbed } from '../utils/embeds.js';
 import { logger } from '../utils/logger.js';
@@ -242,7 +243,7 @@ export const giveawayRerollHandler = {
                 );
             }
 
-            const newWinners = selectWinners(participants, giveaway.winnerCount);
+            const newWinners = await drawWinners(client, interaction.guild, participants, giveaway.winnerCount);
 
             giveaway.winnerIds = newWinners;
             giveaway.claims = {};

@@ -1,3 +1,4 @@
+import { drawWinners } from '../../utils/giveawayLuck.js';
 import { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } from 'discord.js';
 import { errorEmbed, successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
@@ -91,10 +92,7 @@ export default {
             );
         }
 
-        const newWinners = selectWinners(
-            participants,
-            giveaway.winnerCount,
-        );
+        const newWinners = await drawWinners(interaction.client, interaction.guild, participants, giveaway.winnerCount);
 
         const updatedGiveaway = {
             ...giveaway,
@@ -237,7 +235,8 @@ export default {
                 content: `🔄 **REROLL WINNERS** 🔄 CONGRATULATIONS ${winnerMentions}! You are the new winner(s) for the **${giveaway.prize}** giveaway! Please contact the host <@${giveaway.hostId}> to claim your prize.`,
             });
         } else {
-            const newPingMsg = await channel.send({
+            const newPingMsg = await message.reply({
+                failIfNotExists: false,
                 content: `🔄 **REROLL WINNERS** 🔄 CONGRATULATIONS ${winnerMentions}! You are the new winner(s) for the **${giveaway.prize}** giveaway! Please contact the host <@${giveaway.hostId}> to claim your prize.`,
             });
             updatedGiveaway.winnerPingMessageId = newPingMsg.id;

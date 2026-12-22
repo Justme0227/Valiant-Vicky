@@ -25,7 +25,7 @@ const COMMAND_EMOJI = {
     commands: '🎛️', configwizard: '🧙', help: '📖', ping: '🏓', stats: '📊', support: '💬', uptime: '⏱️',
     coinflip: '🎲', coins: '🪙', daily: '🎁', work: '⚒️', mines: '💣', blackjack: '🃏', slots: '🎰', pay: '🤝', rolegroups: '🧩', rolegroupsync: '🔄', chess: '♟️', duel: '⚔️', gamblingstats: '📊', inventory: '🎒', memory: '🧩', shop: '🛒', trivia: '🧠',
     count: '🔢', fight: '⚔️', roll: '🎰',
-    gcreate: '🎁', giveawaystyle: '🎨', gdelete: '🗑️', gend: '🏁', greroll: '🔄', gblacklist: '🚫',
+    gcreate: '🎁', giveawaystyle: '🎨', gdelete: '🗑️', gend: '🏁', greroll: '🔄', gblacklist: '🚫', gluck: '🍀',
     jointocreate: '🔊',
     leaderboard: '🏆', level: '⭐', levelconfig: '⚙️', ecoadmin: '🛠️', leveladd: '➕', levelremove: '➖', levelset: '🎚️', rank: '🥇',
     logging: '📝', reactroles: '🎭', serverstats: '📈',
