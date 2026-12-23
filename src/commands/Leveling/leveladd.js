@@ -1,3 +1,4 @@
+import { applyLevelRoles } from '../../services/leveling/levelRoleSyncService.js';
 import { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, MessageFlags } from 'discord.js';
 import { logger } from '../../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
@@ -63,6 +64,11 @@ export default {
     }
 
     const userData = await addLevels(client, interaction.guildId, targetUser.id, levelsToAdd);
+    try {
+      const cfgForRoles = await getLevelingConfig(client, interaction.guildId);
+      const roleTarget = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (roleTarget && cfgForRoles.roleRewards) await applyLevelRoles(interaction.guild, roleTarget, userData.level, cfgForRoles.roleRewards, 'Level changed by staff');
+    } catch { /* the level was changed; roles will catch up on the next sync */ }
 
     await InteractionHelper.safeEditReply(interaction, {
       embeds: [

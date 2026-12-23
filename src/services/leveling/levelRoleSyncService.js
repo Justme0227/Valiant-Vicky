@@ -25,12 +25,38 @@ async function listLevelUserIds(client, guildId) {
     return [...userIds];
 }
 
-async function tryAwardRole(member, roleId, level) {
-    const role = member.guild.roles.cache.get(roleId) || (await member.guild.roles.fetch(roleId).catch(() => null));
-    if (!role || member.roles.cache.has(roleId)) return false;
+/**
+ * Gives a member the level role for their level and takes away the other level roles.
+ * Only the highest reward at or below their level stays (roles are never removed if they are the one being kept).
+ */
+export async function applyLevelRoles(guild, member, level, rewards, reason = 'Level role update') {
+    const result = { added: null, removed: [] };
+    const entries = Object.entries(rewards || {})
+        .map(([lvl, roleId]) => ({ lvl: Number(lvl), roleId }))
+        .filter((e) => Number.isFinite(e.lvl));
+    if (!entries.length) return result;
 
-    await member.roles.add(role, `Level ${level} reward (startup sync)`);
-    return true;
+    const earned = entries.filter((e) => e.lvl <= level).sort((a, b) => b.lvl - a.lvl);
+    const keepId = earned[0]?.roleId ?? null;
+    const rewardIds = new Set(entries.map((e) => e.roleId));
+
+    if (keepId && !member.roles.cache.has(keepId)) {
+        const role = guild.roles.cache.get(keepId) || (await guild.roles.fetch(keepId).catch(() => null));
+        if (role) {
+            await member.roles.add(role, reason);
+            result.added = role;
+        }
+    }
+    for (const roleId of rewardIds) {
+        if (roleId === keepId || !member.roles.cache.has(roleId)) continue;
+        try {
+            await member.roles.remove(roleId, `${reason} (replaced by a higher level role)`);
+            result.removed.push(roleId);
+        } catch (error) {
+            logger.warn(`Could not remove old level role ${roleId} from ${member.id}: ${error.message}`);
+        }
+    }
+    return result;
 }
 
 export async function reconcileLevelRoles(client, guildId = null) {
@@ -84,20 +110,12 @@ export async function reconcileLevelRoles(client, guildId = null) {
                 const member = await guild.members.fetch(userId).catch(() => null);
                 if (!member) continue;
 
-                for (const [levelStr, roleId] of Object.entries(rewards)) {
-                    const requiredLevel = Number(levelStr);
-                    if (!Number.isFinite(requiredLevel) || levelData.level < requiredLevel) continue;
-
-                    try {
-                        const awarded = await tryAwardRole(member, roleId, requiredLevel);
-                        if (awarded) summary.rolesReAwarded += 1;
-                    } catch (awardError) {
-                        summary.errors += 1;
-                        logger.warn(
-                            `Could not re-award level ${requiredLevel} role to ${userId} in guild ${guild.id}:`,
-                            awardError.message,
-                        );
-                    }
+                try {
+                    const res = await applyLevelRoles(guild, member, levelData.level, rewards, 'Level role sync');
+                    if (res.added) summary.rolesReAwarded += 1;
+                } catch (error) {
+                    summary.errors += 1;
+                    logger.warn(`Could not sync level roles for ${userId} in guild ${guild.id}:`, error.message);
                 }
             }
         } catch (error) {

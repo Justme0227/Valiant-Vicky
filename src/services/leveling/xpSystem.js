@@ -1,5 +1,6 @@
 // xpSystem.js
 
+import { applyLevelRoles } from './levelRoleSyncService.js';
 import { logger } from '../../utils/logger.js';
 import { getLevelingConfig, getXpForLevel, curveOf, getUserLevelData, saveUserLevelData } from './leveling.js';
 import { logEvent, EVENT_TYPES } from '../loggingService.js';
@@ -43,12 +44,18 @@ export const addXp = wrapServiceBoundary(async function addXp(client, guild, mem
 
       logger.info(`🎉 ${member.user.tag} leveled up to level ${levelData.level} in ${guild.name}`);
 
-      if (config.roleRewards && config.roleRewards[levelData.level]) {
-        await awardRoleReward(guild, member, config.roleRewards[levelData.level], levelData.level);
-      }
     }
 
     if (levelData.level >= maxLevel) levelData.xp = 0; // nothing left to earn at the top
+
+    if (didLevelUp && config.roleRewards && Object.keys(config.roleRewards).length) {
+      try {
+        const res = await applyLevelRoles(guild, member, levelData.level, config.roleRewards, `Reached level ${levelData.level}`);
+        if (res.added) logger.info(`✅ ${member.user.tag} got ${res.added.name}; removed ${res.removed.length} older level role(s)`);
+      } catch (error) {
+        logger.error(`Failed to update level roles for ${member.user.id}:`, error);
+      }
+    }
 
     if (didLevelUp) {
       if (config.announceLevelUp) {
