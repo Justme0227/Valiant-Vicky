@@ -232,6 +232,9 @@ const ALIASES = {
     addcoins: 'addcoins', removecoins: 'removecoins',
 };
 
+// Words after ? that already do something (role words can't reuse them)
+export const RESERVED_WORDS = [...Object.keys(ALIASES), 'eco', 'economy', 'coinhelp', 'level', 'lvl', 'rank', 'xp'];
+
 function makeInteraction(message, options) {
     let sent = null;
     const strip = (payload) => {

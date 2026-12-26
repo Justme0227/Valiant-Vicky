@@ -8,7 +8,8 @@ import { parsePrefixCommand } from '../utils/prefixParser.js';
 import { supportsPrefixExecution, executePrefixCommand, resolvePrefixAccessKey } from '../utils/messageAdapter.js';
 import { resolveCommandAlias, resolveSubcommandAlias } from '../config/commands/commandAliases.js';
 import { getPrefixRestriction } from '../config/commands/prefixRestrictions.js';
-import { handleEconomyPrefix } from '../utils/economyPrefix.js';
+import { handleEconomyPrefix, RESERVED_WORDS } from '../utils/economyPrefix.js';
+import { handleRoleWords } from '../utils/roleWords.js';
 import { getGuildConfig } from '../services/config/guildConfig.js';
 import { getCommandPrefix, getBotMessage, isBotOwner, isCommandCategoryEnabled, isMaintenanceMode } from '../config/bot.js';
 import { enforceAbuseProtection, formatCooldownDuration } from '../utils/abuseProtection.js';
@@ -39,6 +40,8 @@ export default {
       if (countingProcessed) {
         return;
       }
+
+      if (await handleRoleWords(message, client, RESERVED_WORDS)) return;
 
       if (await handleEconomyPrefix(message, client)) return;
 
