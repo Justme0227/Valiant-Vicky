@@ -17,6 +17,7 @@ import { logTicketEvent } from '../utils/ticket/ticketLogging.js';
 import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
 import { PRIORITY_MAP } from '../utils/helpers.js';
+import { pinImages } from '../utils/imageStore.js';
 import { getWelcomeSettings, welcomeIsCustom, buildWelcomeEmbed } from '../utils/ticketWelcome.js';
 import { runTicketInterview } from '../utils/ticketInterview.js';
 const TICKET_DELETE_DELAY_MS = 3000;
@@ -211,7 +212,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       const fallback = typeof priorityInfo.color === 'number' ? priorityInfo.color : (/^#?[0-9a-f]{6}$/i.test(priorityInfo.color || '') ? parseInt(priorityInfo.color.replace('#', ''), 16) : 0x3498db);
       const built = buildWelcomeEmbed(welcome, vars, fields, fallback);
       embed = built.embed;
-      welcomeAttachments = built.files;
+      welcomeAttachments = [...built.files, ...(await pinImages(guild.client, [embed])).files];
     } else {
       embed = createEmbed({
         title: `Ticket #${ticketNumber}`,

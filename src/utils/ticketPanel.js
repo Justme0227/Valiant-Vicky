@@ -35,6 +35,7 @@ import { getColor } from '../config/bot.js';
 import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.js';
 import { createTicket } from '../services/ticket.js';
 import { logger } from './logger.js';
+import { keepImage, pinImages } from './imageStore.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from './emojiResolver.js';
 
 export const PANEL_SELECT_ID = 'ticket_panel_select';
@@ -240,6 +241,28 @@ function panelProblems(design, ctx) {
     }, 0);
     if (size > EMBED_LIMIT) problems.push(`all embeds together use ${size}/${EMBED_LIMIT} characters`);
     return problems;
+}
+
+/** Saves copies of ticket images and re-attaches them on the posted panel (done once per panel). */
+export async function repairTicketImages(client, guild) {
+    const config = await getGuildConfig(client, guild.id);
+    for (const w of Object.values(config?.ticketWelcome ?? {})) {
+        for (const url of [w?.image, w?.thumbnail]) if (url) await keepImage(client, url);
+    }
+    const messageId = config?.ticketPanelMessageId;
+    const design = getPanelDesign(config);
+    if (!messageId || !design.embeds.some((e) => e.image || e.thumbnail)) return;
+    const done = `imgfix:${messageId}`;
+    if (await client.db.get(done)) return;
+    const message = await guild.channels.cache.get(config.ticketPanelChannelId)?.messages.fetch(messageId).catch(() => null);
+    if (!message) return;
+    const ctx = await createEmojiContext(client, guild);
+    const payload = renderPanelMessage(design, ctx, config);
+    const pinned = await pinImages(client, payload.embeds);
+    if (pinned.missing.length || !pinned.files.length) return;
+    payload.files.push(...pinned.files);
+    await message.edit({ ...payload, attachments: [] });
+    await client.db.set(done, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +550,7 @@ async function publish(session, i) {
     await i.deferUpdate();
     const config = (await getGuildConfig(i.client, i.guildId)) || {};
     const payload = renderPanelMessage(d, session.ctx, config);
+    payload.files.push(...(await pinImages(i.client, payload.embeds)).files);
 
     let message = null;
     try {

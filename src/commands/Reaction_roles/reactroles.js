@@ -1,5 +1,5 @@
 import { getColor } from '../../config/bot.js';
-import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, RoleSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ButtonBuilder, ButtonStyle, MessageFlags, ComponentType, EmbedBuilder, LabelBuilder, CheckboxBuilder, TextDisplayBuilder } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, RoleSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ButtonBuilder, ButtonStyle, MessageFlags, ComponentType, EmbedBuilder, LabelBuilder, FileUploadBuilder, CheckboxBuilder, TextDisplayBuilder } from 'discord.js';
 import { createEmbed, successEmbed, infoEmbed, warningEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { createError, TitanBotError, ErrorTypes, replyUserError } from '../../utils/errorHandler.js';
@@ -12,6 +12,7 @@ import {
 } from '../../utils/panelStatus.js';
 import { startDashboardSession } from '../../utils/dashboardSession.js';
 import { getReactionRoleKey } from '../../utils/database/keys.js';
+import { keepImage, pinImages } from '../../utils/imageStore.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from '../../utils/emojiResolver.js';
 
 const DASHBOARD_EPHEMERAL = MessageFlags.Ephemeral;
@@ -211,7 +212,10 @@ async function buildPanelPayload(guild, panelData, design, { disabled = false } 
         }
     }
 
-    return { embeds, components, warnings: [...new Set(warnings)], chars };
+    const { files, missing } = await pinImages(guild.client, embeds);
+    if (missing.length) warnings.push('Some images could not be loaded. Upload them again with **Images**.');
+
+    return { embeds, files, missing, components, warnings: [...new Set(warnings)], chars };
 }
 
 /* ------------------------------------------------------------------ */
@@ -458,6 +462,7 @@ async function handleSetup(interaction) {
 
     const message = await channel.send({
         embeds: payload.embeds,
+        files: payload.files,
         components: payload.components
     });
 
@@ -557,9 +562,25 @@ async function rebuildLivePanelMessage(guild, panelData) {
         const payload = await buildPanelPayload(guild, panelData, design);
         if (!payload.components.length) return;
 
-        await msg.edit({ embeds: payload.embeds, components: payload.components });
+        await msg.edit({ embeds: payload.embeds, files: payload.files, attachments: [], components: payload.components });
     } catch (error) {
         logger.warn('Could not rebuild live reaction role panel:', error.message);
+    }
+}
+
+/** Re-attaches images on posted panels that still only link to them (done once per panel). */
+export async function repairReactionRoleImages(client, guild) {
+    for (const panel of await getAllReactionRoleMessages(client, guild.id)) {
+        const layers = panel.design?.embeds ?? [];
+        if (!layers.some((l) => l.image || l.thumbnail)) continue;
+        const done = `imgfix:${panel.messageId}`;
+        if (await client.db.get(done)) continue;
+        const msg = await guild.channels.cache.get(panel.channelId)?.messages.fetch(panel.messageId).catch(() => null);
+        if (!msg) continue;
+        const payload = await buildPanelPayload(guild, panel, normaliseDesign(panel.design));
+        if (payload.missing.length || !payload.components.length || !payload.files.length) continue;
+        await msg.edit({ embeds: payload.embeds, files: payload.files, attachments: [], components: payload.components });
+        await client.db.set(done, true);
     }
 }
 
@@ -687,7 +708,7 @@ async function repostReactionRolePanel(guild, panelData, client, guildId, fallba
     panelData.design = design;
     const payload = await buildPanelPayload(guild, panelData, design);
 
-    const sent = await channel.send({ embeds: payload.embeds, components: payload.components });
+    const sent = await channel.send({ embeds: payload.embeds, files: payload.files, components: payload.components });
     await migrateReactionRoleMessageId(client, guildId, panelData, sent.id);
     return sent;
 }
@@ -1002,6 +1023,8 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                 const submitted = await askModal(i, `Layer ${active + 1}: Images`, [
                     label('Small image URL (top right)', textInput('thumbnail', { value: layer.thumbnail, max: 1000, placeholder: 'https://example.com/logo.png' }), 'Blank = remove'),
                     label('Large image / banner URL', textInput('image', { value: layer.image, max: 1000, placeholder: 'https://example.com/banner.png' }), 'Shown full width at the bottom of this layer. Blank = remove'),
+                    new LabelBuilder().setLabel('Or upload the small image').setFileUploadComponent(new FileUploadBuilder().setCustomId('thumbnail_file').setRequired(false).setMaxValues(1)),
+                    new LabelBuilder().setLabel('Or upload the large image').setFileUploadComponent(new FileUploadBuilder().setCustomId('image_file').setRequired(false).setMaxValues(1)),
                 ]);
                 if (!submitted) return;
 
@@ -1012,10 +1035,21 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                     else if (isUrl(v)) layer[key] = v;
                     else bad.push(key === 'image' ? 'large image' : 'small image');
                 }
+                for (const key of ['thumbnail', 'image']) {
+                    const file = submitted.fields.getUploadedFiles(`${key}_file`)?.first();
+                    if (file) layer[key] = file.url;
+                }
+                // Save copies straight away, while the links still work
+                await submitted.deferUpdate();
+                const lost = [];
+                for (const key of ['thumbnail', 'image']) {
+                    if (layer[key] && !(await keepImage(client, layer[key]))) lost.push(key === 'image' ? 'large image' : 'small image');
+                }
                 notice = bad.length
                     ? `⚠️ The ${bad.join(' and ')} link isn't a valid https:// link (kept the previous one).`
                     : `✅ Layer ${active + 1} images updated.`;
-                await submitted.update(view());
+                if (lost.length) notice = `⚠️ I couldn't load the ${lost.join(' and ')}. Upload the file instead.`;
+                await submitted.editReply(view());
                 return;
             }
 
@@ -1086,6 +1120,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
                 await i.editReply({
                     content: payload.warnings.length ? `⚠️ ${payload.warnings.slice(0, 5).join('\n⚠️ ')}`.slice(0, 2000) : '👁️ Preview (only you can see this)',
                     embeds: payload.embeds,
+                    files: payload.files,
                     components: payload.components,
                 });
                 return;
@@ -1105,7 +1140,7 @@ async function openPanelDesigner(btn, rootInteraction, panelData, guildId, guild
 
                 const msg = await fetchPanelDiscordMessage(guild, panelData);
                 if (msg && payload.components.length) {
-                    await msg.edit({ embeds: payload.embeds, components: payload.components });
+                    await msg.edit({ embeds: payload.embeds, files: payload.files, attachments: [], components: payload.components });
                     notice = '✅ Saved and applied to the live panel!';
                 } else {
                     notice = '✅ Saved. The panel message is missing, use **Repost Panel** on the dashboard to post it again.';
