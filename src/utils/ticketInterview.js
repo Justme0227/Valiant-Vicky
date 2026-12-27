@@ -41,9 +41,9 @@ function readAnswer(message) {
  * @param {import('discord.js').TextChannel} opts.channel the ticket channel
  * @param {import('discord.js').GuildMember} opts.member who opened it
  * @param {{ pingUser?: boolean, pingStaff?: boolean, timeoutMin?: number, questions: {text:string, enabled:boolean}[] }} opts.interview
- * @param {string|null} opts.staffRoleId
+ * @param {string[]} opts.staffRoleIds
  */
-export async function runTicketInterview({ channel, member, interview, staffRoleId }) {
+export async function runTicketInterview({ channel, member, interview, staffRoleIds = [] }) {
     let ctx = null;
     try { ctx = await createEmojiContext(channel.client, channel.guild); } catch { /* plain text emojis still work */ }
     const fill = (t) => (ctx ? resolveEmojis(t, ctx).text : t);
@@ -92,7 +92,7 @@ export async function runTicketInterview({ channel, member, interview, staffRole
     await summary.edit({ embeds: [summaryEmbed(questions, answers, '✅ All questions answered. Staff will read this and get back to you.', title)] }).catch(() => {});
     // The individual question messages are no longer needed: the answers embed keeps everything.
     await Promise.all(asks.map((m) => m.delete().catch(() => {})));
-    const staff = interview.pingStaff !== false && staffRoleId ? `<@&${staffRoleId}>` : '';
+    const staff = interview.pingStaff !== false ? staffRoleIds.map((id) => `<@&${id}>`).join(' ') : '';
     await channel.send({
         content: staff || undefined,
         embeds: [new RichEmbed().setColor(0x2ecc71).setDescription(`✅ Thanks ${member}, you answered everything. Please wait, staff will be with you shortly.`)],

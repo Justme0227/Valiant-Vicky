@@ -17,7 +17,7 @@ import {
     AttachmentBuilder,
     ButtonBuilder,
     ButtonStyle,
-    ChannelSelectMenuBuilder,
+    ChannelSelectMenuBuilder, RoleSelectMenuBuilder,
     ChannelType,
     EmbedBuilder,
     FileUploadBuilder,
@@ -34,6 +34,7 @@ import {
 import { getColor } from '../config/bot.js';
 import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.js';
 import { createTicket } from '../services/ticket.js';
+import { applyStaffAccess, getStaffRoleIds, setStaffRoleIds } from './ticketStaff.js';
 import { logger } from './logger.js';
 import { keepImage, pinImages } from './imageStore.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from './emojiResolver.js';
@@ -376,6 +377,7 @@ function editorRows(session) {
         new ActionRowBuilder().addComponents(
             btn('preview', 'Preview Panel', ButtonStyle.Secondary),
             btn('questions', 'Ticket Questions', ButtonStyle.Primary),
+            btn('staff', 'Staff Roles', ButtonStyle.Secondary),
             btn('publish', 'Save & Publish', ButtonStyle.Success),
             btn('close', 'Close', ButtonStyle.Danger),
         ),
@@ -580,6 +582,43 @@ async function publish(session, i) {
     return i.editReply(renderEditor(session));
 }
 
+/** Private menu for the roles that can see and handle tickets. Saves as soon as they are picked. */
+async function chooseStaffRoles(i) {
+    const current = getStaffRoleIds(await getGuildConfig(i.client, i.guildId)).filter((id) => i.guild.roles.cache.has(id));
+    const customId = `tpstaff-${i.id}`;
+    const select = new RoleSelectMenuBuilder().setCustomId(customId).setPlaceholder('Pick the staff roles…').setMinValues(0).setMaxValues(15);
+    if (current.length) select.setDefaultRoles(...current);
+    await i.reply({
+        content: '🛡️ **Ticket staff roles**\nThese roles can see, claim, close and manage tickets, and get pinged on new ones. This saves as soon as you close the menu.',
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: MessageFlags.Ephemeral,
+    });
+    const reply = await i.fetchReply();
+    const picked = await reply.awaitMessageComponent({ time: 3 * 60_000, filter: (x) => x.customId === customId && x.user.id === i.user.id }).catch(() => null);
+    if (!picked) return;
+    await picked.deferUpdate();
+
+    const config = (await getGuildConfig(i.client, i.guildId)) || {};
+    const before = getStaffRoleIds(config);
+    const next = [...picked.values].filter((id) => id !== i.guildId);
+    setStaffRoleIds(config, next);
+    await setGuildConfig(i.client, i.guildId, config);
+
+    const prefix = `guild:${i.guildId}:ticket:`;
+    const keys = await i.client.db.list(prefix).catch(() => []);
+    const open = [];
+    for (const key of Array.isArray(keys) ? keys : []) {
+        const channelId = key.slice(prefix.length);
+        if (/^\d+$/.test(channelId) && i.guild.channels.cache.has(channelId)) open.push(channelId);
+    }
+    const updated = await applyStaffAccess(i.guild, next, before.filter((id) => !next.includes(id)), open);
+    await picked.editReply({
+        content: `✅ Ticket staff roles: ${next.map((id) => `<@&${id}>`).join(' ') || '**none** (only people with Manage Channels)'}\n-# Updated ${updated} existing ticket channel${updated === 1 ? '' : 's'}.`,
+        components: [],
+        allowedMentions: { parse: [] },
+    });
+}
+
 async function handleAction(session, i, action) {
     const d = session.design;
     const e = d.embeds[session.active];
@@ -740,6 +779,9 @@ async function handleAction(session, i, action) {
             if (names.length) lines.push('', `**Emojis the bot can use:** ${names.map((n) => `\`:${n}:\``).join(' ')}`);
             return i.reply({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
         }
+
+        case 'staff':
+            return chooseStaffRoles(i);
 
         case 'close':
             session.collector?.stop('closed');

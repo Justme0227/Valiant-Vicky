@@ -62,3 +62,28 @@ export async function pinImages(client, embeds, { maxFiles = 10 } = {}) {
     }
     return { files, missing };
 }
+
+/**
+ * For editing a message that already shows uploaded images: attaches them again, so Discord keeps them
+ * inside the embed instead of showing them loose above it.
+ */
+export async function keepInside(payload) {
+    const embeds = payload.embeds.map((e) => structuredClone(e.toJSON ? e.toJSON() : e));
+    const files = [];
+    for (const embed of embeds) {
+        for (const slot of ['thumbnail', 'image']) {
+            const url = embed[slot]?.url;
+            if (!url || !DISCORD_CDN.test(url)) continue;
+            try {
+                const image = await downloadImage(url);
+                const name = `ticket-${slot}-${files.length + 1}.${image.ext}`;
+                files.push(new AttachmentBuilder(image.buffer, { name }));
+                embed[slot] = { url: `attachment://${name}` };
+            } catch (error) {
+                logger.warn(`[ImageStore] could not re-attach a ticket image: ${error.message}`);
+                return payload; // leave the message's images as they are
+            }
+        }
+    }
+    return files.length ? { ...payload, embeds, files, attachments: [] } : { ...payload, embeds };
+}

@@ -1,3 +1,4 @@
+import { setStaffRoleIds, staffMentions } from '../../../utils/ticketStaff.js';
 import { getColor } from '../../../config/bot.js';
 import {
     ActionRowBuilder,
@@ -125,7 +126,7 @@ function formatCloseDuration(ms) {
 
 function buildDashboardEmbed(config, guild, panelStatus = null, ticketStats = null) {
     const panelChannel = config.ticketPanelChannelId ? `<#${config.ticketPanelChannelId}>` : '`Not set`';
-    const staffRole = config.ticketStaffRoleId ? `<@&${config.ticketStaffRoleId}>` : '`Not set`';
+    const staffRole = staffMentions(config) || '`Not set`';
     const ticketLogsChannel = config.ticketLogsChannelId ? `<#${config.ticketLogsChannelId}>` : '`Not set`';
     const transcriptChannel = config.ticketTranscriptChannelId ? `<#${config.ticketTranscriptChannelId}>` : '`Not set`';
 
@@ -467,7 +468,7 @@ async function handleStaffRole(selectInteraction, rootInteraction, guildConfig, 
             new EmbedBuilder()
                 .setTitle('🛡️ Change Staff Role')
                 .setDescription(
-                    `**Current:** ${guildConfig.ticketStaffRoleId ? `<@&${guildConfig.ticketStaffRoleId}>` : '`Not set`'}\n\nSelect the role that should have staff access to manage tickets.`,
+                    `**Current:** ${staffMentions(guildConfig) || '`Not set`'}\n\nSelect the role that should have staff access to manage tickets. For several roles, use **Staff Roles** in the ticket panel editor.`,
                 )
                 .setColor(getColor('info')),
         ],
@@ -487,7 +488,7 @@ async function handleStaffRole(selectInteraction, rootInteraction, guildConfig, 
         await roleInteraction.deferUpdate();
         const role = roleInteraction.roles.first();
 
-        guildConfig.ticketStaffRoleId = role.id;
+        setStaffRoleIds(guildConfig, [role.id]);
         await setGuildConfig(client, guildId, guildConfig);
 
         await roleInteraction.followUp({
@@ -949,6 +950,7 @@ async function handleDeleteSystem(btnInteraction, rootInteraction, guildConfig, 
         'ticketPanelChannelId',
         'ticketPanelMessageId',
         'ticketStaffRoleId',
+        'ticketStaffRoleIds',
         'ticketCategoryId',
         'ticketClosedCategoryId',
         'ticketPanelMessage',

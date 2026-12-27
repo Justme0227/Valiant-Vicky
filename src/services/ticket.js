@@ -17,7 +17,8 @@ import { logTicketEvent } from '../utils/ticket/ticketLogging.js';
 import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
 import { PRIORITY_MAP } from '../utils/helpers.js';
-import { pinImages } from '../utils/imageStore.js';
+import { keepInside, pinImages } from '../utils/imageStore.js';
+import { getStaffRoleIds, staffMentions } from '../utils/ticketStaff.js';
 import { getWelcomeSettings, welcomeIsCustom, buildWelcomeEmbed } from '../utils/ticketWelcome.js';
 import { runTicketInterview } from '../utils/ticketInterview.js';
 const TICKET_DELETE_DELAY_MS = 3000;
@@ -166,15 +167,15 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
             PermissionFlagsBits.ReadMessageHistory,
           ],
         },
-        ...(config.ticketStaffRoleId ? [{
-          id: config.ticketStaffRoleId,
+        ...getStaffRoleIds(config).filter((id) => guild.roles.cache.has(id)).map((id) => ({
+          id,
           allow: [
             PermissionFlagsBits.ViewChannel,
             PermissionFlagsBits.SendMessages,
             PermissionFlagsBits.AttachFiles,
             PermissionFlagsBits.ReadMessageHistory,
           ],
-        }] : []),
+        })),
       ],
     });
     
@@ -239,7 +240,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       );
     }
     
-    const staffMention = config.ticketStaffRoleId && welcome.pingStaff !== false ? ` <@&${config.ticketStaffRoleId}>` : '';
+    const staffMention = welcome.pingStaff !== false && staffMentions(config) ? ` ${staffMentions(config)}` : '';
     const messageContent = `${welcome.pingUser === false ? '' : member.toString()}${staffMention}`.trim();
     
     const ticketMessage = await channel.send({ 
@@ -270,7 +271,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     });
     
     if (welcome.interview?.enabled) {
-      runTicketInterview({ channel, member, interview: welcome.interview, staffRoleId: config.ticketStaffRoleId }).catch((error) => {
+      runTicketInterview({ channel, member, interview: welcome.interview, staffRoleIds: getStaffRoleIds(config) }).catch((error) => {
         logger.warn(`[TicketInterview] stopped in ${channel.id}: ${error.message}`);
       });
     }
@@ -423,10 +424,10 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
         image: embed.image?.url || null
       });
       
-      await ticketMessage.edit({ 
+      await ticketMessage.edit(await keepInside({ 
         embeds: [updatedEmbed],
 components: []
-      });
+      }));
     }
     
     const closeEmbed = createEmbed({
@@ -509,10 +510,10 @@ export async function claimTicket(channel, claimer) {
       
       const row = buildTicketControlRow({ claimedBy: claimer.id });
       
-      await ticketMessage.edit({ 
+      await ticketMessage.edit(await keepInside({ 
         embeds: [embed],
         components: [row] 
-      });
+      }));
     }
     
     const claimEmbed = createEmbed({
@@ -634,10 +635,10 @@ export async function reopenTicket(channel, reopener) {
       
       const row = buildTicketControlRow({ claimedBy: ticketData.claimedBy });
       
-      await ticketMessage.edit({ 
+      await ticketMessage.edit(await keepInside({ 
         embeds: [embed],
         components: [row] 
-      });
+      }));
     }
     
     const reopenEmbed = createEmbed({
@@ -955,10 +956,10 @@ export async function unclaimTicket(channel, unclaimer) {
       
       const row = buildTicketControlRow();
       
-      await ticketMessage.edit({ 
+      await ticketMessage.edit(await keepInside({ 
         embeds: [embed],
         components: [row] 
-      });
+      }));
     }
     
     const claimMessage = messages.find(m => 
@@ -1067,7 +1068,7 @@ export async function updateTicketPriority(channel, priority, updater) {
         image: embed.image?.url || null
       });
       
-      await ticketMessage.edit({ embeds: [updatedEmbed] });
+      await ticketMessage.edit(await keepInside({ embeds: [updatedEmbed] }));
     }
     
     const updateEmbed = createEmbed({
