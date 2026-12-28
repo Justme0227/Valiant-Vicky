@@ -182,6 +182,32 @@ async function handleEdit(interaction) {
     }
 }
 
+async function handleRaid(interaction) {
+    const option = interaction.options.getChannel('channel', true);
+    const role = interaction.options.getRole('ping_role');
+    const findRole = interaction.options.getRole('find_role');
+    const alerts = interaction.options.getChannel('alert_channel');
+    await interaction.deferReply({ flags: EPHEMERAL });
+    await ensureGuildLoaded(interaction.client, interaction.guildId);
+    const sticky = getSticky(option.id);
+    if (!sticky) return interaction.editReply({ content: `❌ Make a sticky message in <#${option.id}> first with \`/sticky set\`, then run this again.` });
+
+    if (!role) {
+        const result = await updateSticky(interaction.client, sticky, { raid: null });
+        return interaction.editReply({ content: result.ok ? `✅ Raid buttons removed from <#${option.id}>.` : `⚠️ Saved, but: ${result.reason}` });
+    }
+    if (role.id === interaction.guildId || findRole?.id === interaction.guildId) return interaction.editReply({ content: '❌ Pick a role other than @everyone.' });
+
+    const alertChannelId = alerts?.id ?? option.id;
+    const result = await updateSticky(interaction.client, sticky, { raid: { roleId: role.id, findRoleId: findRole?.id ?? null, alertChannelId } });
+    return interaction.editReply({
+        content: result.ok
+            ? `✅ Raid buttons added to the sticky in <#${option.id}>. Alerts go to <#${alertChannelId}> and ping <@&${role.id}>${findRole ? ` (raid finds ping <@&${findRole.id}>)` : ''}.`
+            : `⚠️ Saved, but: ${result.reason}`,
+        allowedMentions: { parse: [] },
+    });
+}
+
 async function handleRemove(interaction) {
     const option = interaction.options.getChannel('channel', true);
     await interaction.deferReply({ flags: EPHEMERAL });
@@ -231,6 +257,15 @@ export default {
                 .setDescription('Remove the sticky message from a channel')
                 .addChannelOption((o) => channelOption(o, 'Channel to remove the sticky message from')),
         )
+        .addSubcommand((s) =>
+            s
+                .setName('raid')
+                .setDescription('Add "Being Raided" and "Raid Alert" buttons to a sticky message')
+                .addChannelOption((o) => channelOption(o, 'Channel whose sticky gets the buttons'))
+                .addRoleOption((o) => o.setName('ping_role').setDescription('Role to ping (leave empty to remove the buttons)'))
+                .addRoleOption((o) => o.setName('find_role').setDescription('Different role for raid finds (optional)'))
+                .addChannelOption((o) => o.setName('alert_channel').setDescription('Where alerts are posted (default: same channel)').addChannelTypes(...CHANNEL_TYPES)),
+        )
         .addSubcommand((s) => s.setName('list').setDescription('Show all sticky messages in this server')),
 
     async execute(interaction) {
@@ -241,6 +276,7 @@ export default {
             switch (interaction.options.getSubcommand()) {
                 case 'set': return await handleSet(interaction);
                 case 'edit': return await handleEdit(interaction);
+                case 'raid': return await handleRaid(interaction);
                 case 'remove': return await handleRemove(interaction);
                 case 'list': return await handleList(interaction);
                 default: return await interaction.reply({ content: '❌ Unknown subcommand.', flags: EPHEMERAL });

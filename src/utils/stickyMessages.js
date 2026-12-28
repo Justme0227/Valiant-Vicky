@@ -13,6 +13,7 @@
 import { EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.js';
 import { logger } from './logger.js';
+import { raidButtons } from './raidAlert.js';
 
 export const DEFAULT_DELAY_SEC = 120;
 export const MIN_DELAY_SEC = 10;
@@ -62,16 +63,18 @@ function embedFor(s) {
 
 /** Payload for sending a new message. Mentions never ping. */
 export function buildPayload(s) {
+    const components = s.raid ? [raidButtons()] : [];
     return s.style === 'embed'
-        ? { embeds: [embedFor(s)], allowedMentions: { parse: [] } }
-        : { content: s.text.slice(0, LIMITS.text), allowedMentions: { parse: [] } };
+        ? { embeds: [embedFor(s)], components, allowedMentions: { parse: [] } }
+        : { content: s.text.slice(0, LIMITS.text), components, allowedMentions: { parse: [] } };
 }
 
 /** Payload for editing an existing message (clears whatever the other style used). */
 function buildEditPayload(s) {
+    const components = s.raid ? [raidButtons()] : [];
     return s.style === 'embed'
-        ? { content: '', embeds: [embedFor(s)], allowedMentions: { parse: [] } }
-        : { content: s.text.slice(0, LIMITS.text), embeds: [], allowedMentions: { parse: [] } };
+        ? { content: '', embeds: [embedFor(s)], components, allowedMentions: { parse: [] } }
+        : { content: s.text.slice(0, LIMITS.text), embeds: [], components, allowedMentions: { parse: [] } };
 }
 
 /* ------------------------------------------------------------------ */
@@ -89,6 +92,7 @@ async function persist(client, s, { remove = false } = {}) {
             text: s.text,
             delaySec: s.delaySec,
             messageId: s.messageId ?? null,
+            raid: s.raid ?? null,
         };
     }
     config.stickyMessages = all;
@@ -110,6 +114,7 @@ export async function ensureGuildLoaded(client, guildId) {
                 text: String(v.text),
                 delaySec: clampDelay(v.delaySec),
                 messageId: v.messageId ?? null,
+                raid: v.raid ?? null,
             });
         }
     } catch (error) {
@@ -197,6 +202,8 @@ export async function handleChannelMessage(message) {
     const s = registry.get(message.channelId);
     if (!s) return;
 
+    // Raid buttons must stay usable, so those stickies are only moved (not hidden) and move back quickly
+    if (s.raid) return schedule(client, s, Math.min(s.delaySec, 10) * 1000);
     await removeCurrent(client, s); // a real user chatted: step aside
     schedule(client, s, s.delaySec * 1000); // (re)start the quiet-time countdown
 }
