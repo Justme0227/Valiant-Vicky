@@ -185,7 +185,7 @@ async function handleEdit(interaction) {
 async function handleRaid(interaction) {
     const option = interaction.options.getChannel('channel', true);
     const role = interaction.options.getRole('ping_role');
-    const findRole = interaction.options.getRole('find_role');
+    const findRole = interaction.options.getRole('second_role');
     const alerts = interaction.options.getChannel('alert_channel');
     await interaction.deferReply({ flags: EPHEMERAL });
     await ensureGuildLoaded(interaction.client, interaction.guildId);
@@ -202,7 +202,7 @@ async function handleRaid(interaction) {
     const result = await updateSticky(interaction.client, sticky, { raid: { roleId: role.id, findRoleId: findRole?.id ?? null, alertChannelId } });
     return interaction.editReply({
         content: result.ok
-            ? `✅ Raid buttons added to the sticky in <#${option.id}>. Alerts go to <#${alertChannelId}> and ping <@&${role.id}>${findRole ? ` (raid finds ping <@&${findRole.id}>)` : ''}.`
+            ? `✅ Raid buttons added to the sticky in <#${option.id}>. Alerts go to <#${alertChannelId}> and ping <@&${role.id}>${findRole ? ` and <@&${findRole.id}>` : ''}.`
             : `⚠️ Saved, but: ${result.reason}`,
         allowedMentions: { parse: [] },
     });
@@ -263,7 +263,7 @@ export default {
                 .setDescription('Add "Being Raided" and "Raid Alert" buttons to a sticky message')
                 .addChannelOption((o) => channelOption(o, 'Channel whose sticky gets the buttons'))
                 .addRoleOption((o) => o.setName('ping_role').setDescription('Role to ping (leave empty to remove the buttons)'))
-                .addRoleOption((o) => o.setName('find_role').setDescription('Different role for raid finds (optional)'))
+                .addRoleOption((o) => o.setName('second_role').setDescription('Second role that every alert also pings'))
                 .addChannelOption((o) => o.setName('alert_channel').setDescription('Where alerts are posted (default: same channel)').addChannelTypes(...CHANNEL_TYPES)),
         )
         .addSubcommand((s) => s.setName('list').setDescription('Show all sticky messages in this server')),
