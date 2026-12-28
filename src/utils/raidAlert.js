@@ -4,7 +4,7 @@ import {
     SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
 
-const COOLDOWN = 2 * 60_000;
+const COOLDOWN = 30_000;
 const cooldowns = new Map();
 
 export const RAID_TYPES = {
@@ -33,7 +33,8 @@ export function buildAlert(type, roleId, userId, details, join) {
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [], roles: [roleId] } };
 }
 
-export async function handleRaidButton(interaction, sticky) {
+/** `onSent(channelId)` runs after an alert was posted. */
+export async function handleRaidButton(interaction, sticky, onSent) {
     const type = interaction.customId.split('-')[1];
     const t = RAID_TYPES[type];
     if (!t) return;
@@ -69,6 +70,7 @@ export async function handleRaidButton(interaction, sticky) {
     await form.deferReply({ flags: MessageFlags.Ephemeral });
     try {
         await channel.send(buildAlert(type, role.id, interaction.user.id, details, join));
+        await onSent?.(channel.id);
         await form.editReply(`✅ Your alert was sent in ${channel}.`);
     } catch (error) {
         cooldowns.delete(cd);

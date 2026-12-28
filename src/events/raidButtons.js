@@ -1,6 +1,6 @@
 import { Events } from 'discord.js';
 import { handleRaidButton } from '../utils/raidAlert.js';
-import { ensureGuildLoaded, getSticky } from '../utils/stickyMessages.js';
+import { ensureGuildLoaded, getSticky, postSticky } from '../utils/stickyMessages.js';
 import { logger } from '../utils/logger.js';
 
 export default {
@@ -10,7 +10,13 @@ export default {
         if (!interaction.isButton?.() || !interaction.customId.startsWith('raidbtn-') || !interaction.guild) return;
         try {
             await ensureGuildLoaded(interaction.client, interaction.guildId);
-            await handleRaidButton(interaction, getSticky(interaction.channelId));
+            await handleRaidButton(interaction, getSticky(interaction.channelId), async (alertChannelId) => {
+                // Put a fresh sticky under the alert so the buttons are right there again
+                for (const channelId of new Set([interaction.channelId, alertChannelId])) {
+                    const sticky = getSticky(channelId);
+                    if (sticky) await postSticky(interaction.client, sticky);
+                }
+            });
         } catch (error) {
             logger.error('[Raid] button failed:', error);
         }
