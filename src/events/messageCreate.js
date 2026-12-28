@@ -9,6 +9,7 @@ import { supportsPrefixExecution, executePrefixCommand, resolvePrefixAccessKey }
 import { resolveCommandAlias, resolveSubcommandAlias } from '../config/commands/commandAliases.js';
 import { getPrefixRestriction } from '../config/commands/prefixRestrictions.js';
 import { handleEconomyPrefix, RESERVED_WORDS } from '../utils/economyPrefix.js';
+import { handlePingRules } from '../utils/pingRules.js';
 import { handleRoleWords } from '../utils/roleWords.js';
 import { getGuildConfig } from '../services/config/guildConfig.js';
 import { getCommandPrefix, getBotMessage, isBotOwner, isCommandCategoryEnabled, isMaintenanceMode } from '../config/bot.js';
@@ -40,6 +41,8 @@ export default {
       if (countingProcessed) {
         return;
       }
+
+      if (await handlePingRules(message, client)) return;
 
       if (await handleRoleWords(message, client, RESERVED_WORDS)) return;
 
