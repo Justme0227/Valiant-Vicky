@@ -185,8 +185,10 @@ async function handleEdit(interaction) {
 async function handleRaid(interaction) {
     const option = interaction.options.getChannel('channel', true);
     const role = interaction.options.getRole('ping_role');
-    const findRole = interaction.options.getRole('second_role');
+    const findRole = interaction.options.getRole('find_role');
     const alerts = interaction.options.getChannel('alert_channel');
+    const requiredRoleIds = ['required_role', 'required_role_2'].map((n) => interaction.options.getRole(n)?.id)
+        .filter((id) => id && id !== interaction.guildId);
     await interaction.deferReply({ flags: EPHEMERAL });
     await ensureGuildLoaded(interaction.client, interaction.guildId);
     const sticky = getSticky(option.id);
@@ -199,10 +201,10 @@ async function handleRaid(interaction) {
     if (role.id === interaction.guildId || findRole?.id === interaction.guildId) return interaction.editReply({ content: '❌ Pick a role other than @everyone.' });
 
     const alertChannelId = alerts?.id ?? option.id;
-    const result = await updateSticky(interaction.client, sticky, { raid: { roleId: role.id, findRoleId: findRole?.id ?? null, alertChannelId } });
+    const result = await updateSticky(interaction.client, sticky, { raid: { roleId: role.id, findRoleId: findRole?.id ?? null, alertChannelId, requiredRoleIds } });
     return interaction.editReply({
         content: result.ok
-            ? `✅ Raid buttons added to the sticky in <#${option.id}>. Alerts go to <#${alertChannelId}> and ping <@&${role.id}>${findRole ? ` and <@&${findRole.id}>` : ''}.`
+            ? `✅ Raid buttons added to the sticky in <#${option.id}>. Alerts go to <#${alertChannelId}> and ping <@&${role.id}>${findRole ? ` (raid finds ping <@&${findRole.id}>)` : ''}.${requiredRoleIds.length ? ` Only members with ${requiredRoleIds.map((id) => `<@&${id}>`).join(' **and** ')} can send them.` : ' Anyone can send them.'}`
             : `⚠️ Saved, but: ${result.reason}`,
         allowedMentions: { parse: [] },
     });
@@ -263,7 +265,9 @@ export default {
                 .setDescription('Add "Being Raided" and "Raid Alert" buttons to a sticky message')
                 .addChannelOption((o) => channelOption(o, 'Channel whose sticky gets the buttons'))
                 .addRoleOption((o) => o.setName('ping_role').setDescription('Role to ping (leave empty to remove the buttons)'))
-                .addRoleOption((o) => o.setName('second_role').setDescription('Second role that every alert also pings'))
+                .addRoleOption((o) => o.setName('find_role').setDescription('Different role for raid finds (optional)'))
+                .addRoleOption((o) => o.setName('required_role').setDescription('Members need this role to press the buttons'))
+                .addRoleOption((o) => o.setName('required_role_2').setDescription('Members also need this role to press the buttons'))
                 .addChannelOption((o) => o.setName('alert_channel').setDescription('Where alerts are posted (default: same channel)').addChannelTypes(...CHANNEL_TYPES)),
         )
         .addSubcommand((s) => s.setName('list').setDescription('Show all sticky messages in this server')),
