@@ -36,6 +36,7 @@ import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.j
 import { createTicket } from '../services/ticket.js';
 import { applyStaffAccess, getStaffRoleIds, setStaffRoleIds } from './ticketStaff.js';
 import { logger } from './logger.js';
+import { buildPvPanel, PV_PANEL_CHANNEL_ID } from './pvTicketPanel.js';
 import { keepImage, pinImages } from './imageStore.js';
 import { createEmojiContext, resolveEmojis, sampleEmojiNames } from './emojiResolver.js';
 
@@ -251,6 +252,7 @@ export async function repairTicketImages(client, guild) {
         for (const url of [w?.image, w?.thumbnail]) if (url) await keepImage(client, url);
     }
     const messageId = config?.ticketPanelMessageId;
+    if (config?.ticketPanelChannelId === PV_PANEL_CHANNEL_ID) return; // that panel ships its own pictures
     const design = getPanelDesign(config);
     if (!messageId || !design.embeds.some((e) => e.image || e.thumbnail)) return;
     const done = `imgfix:${messageId}`;
@@ -264,6 +266,31 @@ export async function repairTicketImages(client, guild) {
     payload.files.push(...pinned.files);
     await message.edit({ ...payload, attachments: [] });
     await client.db.set(done, true);
+}
+
+// ---------------------------------------------------------------------------
+// Primo Victoria panel
+// ---------------------------------------------------------------------------
+
+const PV_EMOJIS = ['<:emoji_1:1582959550351544380>', '<:emoji_2:1582959585231114401>', '<:emoji_3:1582959619360161945>'];
+
+export function renderPvMessage(design, ctx, config) {
+    const options = design.options.map((o, i) => ({ ...o, emoji: o.emoji || PV_EMOJIS[i] || null }));
+    return buildPvPanel(panelComponents({ ...design, options }, ctx, config));
+}
+
+const isPvMessage = (message) => message?.channelId === PV_PANEL_CHANNEL_ID && message.flags?.has(MessageFlags.IsComponentsV2);
+
+export async function postPvPanel(client, channel) {
+    const done = `pvpanel:v1:${channel.guild.id}`;
+    if (await client.db.get(done)) return;
+    const config = (await getGuildConfig(client, channel.guild.id)) || {};
+    const ctx = await createEmojiContext(client, channel.guild);
+    const message = await channel.send(renderPvMessage(getPanelDesign(config), ctx, config));
+    await client.db.set(done, message.id);
+    config.ticketPanelChannelId = channel.id;
+    config.ticketPanelMessageId = message.id;
+    await setGuildConfig(client, channel.guild.id, config);
 }
 
 // ---------------------------------------------------------------------------
@@ -309,7 +336,12 @@ export async function handleTicketPanelSelect(interaction, client) {
         else await replyTo.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
     } finally {
         // Reset the dropdown so the same option can be picked again later.
-        await interaction.message.edit({ components: interaction.message.components }).catch(() => {});
+        if (isPvMessage(interaction.message)) {
+            const ctx = await createEmojiContext(client, interaction.guild);
+            await interaction.message.edit({ ...renderPvMessage(design, ctx, config), attachments: [] }).catch(() => {});
+        } else {
+            await interaction.message.edit({ components: interaction.message.components }).catch(() => {});
+        }
     }
 }
 
@@ -551,15 +583,18 @@ async function publish(session, i) {
 
     await i.deferUpdate();
     const config = (await getGuildConfig(i.client, i.guildId)) || {};
-    const payload = renderPanelMessage(d, session.ctx, config);
-    payload.files.push(...(await pinImages(i.client, payload.embeds)).files);
+    const pv = channel.id === PV_PANEL_CHANNEL_ID; // this channel keeps the Primo Victoria look
+    const payload = pv ? renderPvMessage(d, session.ctx, config) : renderPanelMessage(d, session.ctx, config);
+    if (!pv) payload.files.push(...(await pinImages(i.client, payload.embeds)).files);
 
     let message = null;
     try {
         // Edit the existing panel when it is in the same channel, otherwise post a new one.
         if (config.ticketPanelMessageId && config.ticketPanelChannelId === channel.id) {
             const old = await channel.messages.fetch(config.ticketPanelMessageId).catch(() => null);
-            if (old) message = await old.edit({ ...payload, attachments: [] });
+            // a picture-style panel and an embed panel cannot be edited into each other
+            if (old && Boolean(old.flags?.has(MessageFlags.IsComponentsV2)) === pv) message = await old.edit({ ...payload, attachments: [] });
+            else if (old && pv) await old.delete().catch(() => {});
         }
         if (!message) message = await channel.send(payload);
     } catch (error) {
