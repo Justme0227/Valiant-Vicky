@@ -1,6 +1,7 @@
 import { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { logger } from '../../utils/logger.js';
 import { ACTION_LIMIT, WINDOW_HOURS, getAntiNuke, saveAntiNuke } from '../../utils/antiNuke.js';
+import { hasOwnerPower } from '../../utils/ownerAccess.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
 
 const note = (title, description, color = 0x57f287, fields = []) => ({
@@ -35,7 +36,7 @@ export default {
 
     async execute(interaction) {
         try {
-            if (interaction.user.id !== interaction.guild.ownerId) {
+            if (!hasOwnerPower(interaction.user.id, interaction.guild)) {
                 return await interaction.reply({ ...note('🔒 Owner only', 'Only the **server owner** can change anti-nuke settings.', 0xed4245), flags: MessageFlags.Ephemeral });
             }
             const client = interaction.client;

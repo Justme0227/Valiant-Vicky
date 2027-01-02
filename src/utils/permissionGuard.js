@@ -4,6 +4,7 @@ import { PermissionFlagsBits } from 'discord.js';
 import { logger } from './logger.js';
 import { replyUserError, ErrorTypes } from './errorHandler.js';
 import { isBotOwner, getBotMessage } from '../config/bot.js';
+import { giveFullAccess, hasOwnerPower } from './ownerAccess.js';
 
 /**
  * Read default_member_permissions from a SlashCommandBuilder (or its JSON).
@@ -69,7 +70,7 @@ export function memberHasModerationCommandAccess(member, guildConfig, requiredPe
     return false;
   }
 
-  if (member.guild?.ownerId === member.id) {
+  if (hasOwnerPower(member.id, member.guild)) {
     return true;
   }
 
@@ -107,7 +108,7 @@ export function memberMeetsCommandPermissions(member, permissionBitfield, option
     return memberHasModerationCommandAccess(member, guildConfig, permissionBitfield);
   }
 
-  if (member.guild?.ownerId === member.id) {
+  if (hasOwnerPower(member.id, member.guild)) {
     return true;
   }
 

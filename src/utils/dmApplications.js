@@ -11,6 +11,7 @@ import {
 } from 'discord.js';
 import { RichEmbed } from './richEmbed.js';
 import { logger } from './logger.js';
+import { hasOwnerPower } from './ownerAccess.js';
 
 // ---- Settings (edit these) ----
 export const REAPPLY_HOURS = 24;          // how long someone must wait before sending the same application again
@@ -116,7 +117,7 @@ async function runApplication(client, user, { guild, config, slug, app }) {
     const last = Number(await client.db.get(lastKey(guild.id, slug, uid)).catch(() => 0)) || 0;
     const readyAt = last + REAPPLY_HOURS * 3_600_000;
     // The server owner can apply as often as they like (handy for testing)
-    if (Date.now() < readyAt && uid !== guild.ownerId) {
+    if (Date.now() < readyAt && !hasOwnerPower(uid, guild)) {
         return send(box('⏳ Already sent', `You already sent this application. You can send it again <t:${Math.ceil(readyAt / 1000)}:R>.`, YELLOW)).catch(() => {});
     }
 

@@ -15,6 +15,7 @@ import {
 import { logger } from '../../utils/logger.js';
 import { RichEmbed } from '../../utils/richEmbed.js';
 import { GOLD, REAPPLY_HOURS, box, getConfig, saveConfig } from '../../utils/dmApplications.js';
+import { hasOwnerPower } from '../../utils/ownerAccess.js';
 
 const MODAL_WAIT_MS = 10 * 60_000;
 const nameOption = (o) => o.setName('name').setDescription('Application name (like staffapply)').setRequired(true).setAutocomplete(true);
@@ -61,7 +62,7 @@ export default {
 
     async autocomplete(interaction) {
         try {
-            if (interaction.user.id !== interaction.guild?.ownerId) return await interaction.respond([]);
+            if (!hasOwnerPower(interaction.user.id, interaction.guild)) return await interaction.respond([]);
             const config = await getConfig(interaction.client, interaction.guildId);
             const typed = String(interaction.options.getFocused() ?? '').toLowerCase();
             const choices = Object.entries(config.apps)
@@ -83,7 +84,7 @@ export default {
 
         try {
             // Only the server owner can create or change applications
-            if (interaction.user.id !== interaction.guild.ownerId) {
+            if (!hasOwnerPower(interaction.user.id, interaction.guild)) {
                 return await say('🔒 Owner only', 'Only the **server owner** can create or change applications.', 0xed4245);
             }
             if (sub === 'panel') return await openPanel(interaction);

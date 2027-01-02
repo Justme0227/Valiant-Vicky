@@ -2,6 +2,7 @@
 
 import { PermissionFlagsBits } from 'discord.js';
 import { logger } from '../../utils/logger.js';
+import { hasOwnerPower } from '../../utils/ownerAccess.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { logModerationAction } from '../../utils/moderation.js';
 
@@ -54,7 +55,7 @@ export class ModerationService {
       return { valid: false, error: 'Invalid moderator or target' };
     }
 
-    if (moderator.guild?.ownerId === moderator.id) {
+    if (hasOwnerPower(moderator.id, moderator.guild)) {
       return { valid: true };
     }
 
@@ -159,7 +160,7 @@ export class ModerationService {
         this.assertModerationHierarchy(moderator, targetMember, 'ban');
       } else {
 
-        const isOwner = guild.ownerId === moderator.id;
+        const isOwner = hasOwnerPower(moderator.id, guild);
         const hasHighPerms = moderator.permissions.has([
             PermissionFlagsBits.ManageGuild,
             PermissionFlagsBits.Administrator
